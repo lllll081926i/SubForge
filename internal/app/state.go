@@ -1,0 +1,1482 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Package app wires all SubForge core engines (ass, pgs, media, fx, lua, asr)
+// into reactive MyGo UI signals, undoable transactions, and async workers.
+package app
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/command"
+
+	"github.com/subforge/subforge/internal/asr"
+	"github.com/subforge/subforge/internal/ass"
+	"github.com/subforge/subforge/internal/fx"
+	"github.com/subforge/subforge/internal/lua"
+	"github.com/subforge/subforge/internal/mcp"
+	"github.com/subforge/subforge/internal/media"
+	"github.com/subforge/subforge/internal/pgs"
+)
+
+// EventRow is an immutable snapshot row displayed in MyGo's virtualized ui.Table.
+type EventRow struct {
+	Index         int
+	ID            uint64
+	IsComment     bool
+	Layer         int
+	StartMS       int64
+	EndMS         int64
+	Style         string
+	Actor         string
+	RawText       string
+	Frames        int
+	CPS           float64
+	StatusTag     string
+	HasWarning    bool
+	HasBDError    bool
+	IsFoldHeader  bool
+	FoldID        string
+	FoldCount     int
+	FoldCollapsed bool
+}
+
+// Store holds the complete reactive state of a SubForge studio window.
+type Store struct {
+	mu sync.Mutex
+
+	Doc      *ass.Document
+	History  *ass.History
+	Video    *media.VideoDecoder
+	Audio    *media.AudioTrack
+	Renderer *media.ASSRenderer
+	Lua      *lua.Engine
+	ASR      *asr.Engine
+
+	// Bitmaps for zero-copy GPU video + subtitle rendering
+	VideoBitmap *ui.Bitmap
+	SubBitmap   *ui.Bitmap
+	lastYUV     *media.FrameYUV
+
+	// Workspace navigation, customizable persistent layout & modals
+	ActiveTab        *ui.Signal[int] // 0=Timing, 1=Typeset, 2=SUP Mastering, 3=Local ASR & AI
+	Layout           *LayoutSignals
+	CommandState     *command.State
+	LuaModalOpen     *ui.Signal[bool]
+	HelpModalOpen    *ui.Signal[bool]
+	FXPanelTab       *ui.Signal[int] // 0=基础调参, 1=AE动效曲线, 2=模板预览, 3=AI与体检
+	BDLiveLint       *ui.Signal[bool]
+	ToastText          *ui.Signal[string]
+	ProjectTitle       *ui.Signal[string]
+	ActiveFilePath     *ui.Signal[string]
+	IsDirty            *ui.Signal[bool]
+	RecentProjects     *ui.Signal[[]string]
+	ExportBusy         *ui.Signal[bool]
+	ExportProgress     *ui.Signal[float64]
+	ExportProgressText *ui.Signal[string]
+	VideoInfoSummary   *ui.Signal[string]
+	VideoToneMap     *ui.Signal[bool]
+	DocVersion       *ui.Signal[int]
+
+	// SDR / HDR Mastering, Bilingual Presets, Built-in VSFilterMod Engine & Live Template Preview
+	SourceRangeMode  *ui.Signal[int]    // 0=SDR BT.709, 1=HDR10 PQ, 2=HLG
+	SubRangeMode     *ui.Signal[int]    // 0=SDR 100%, 1=HDR10 压暗, 2=HLG
+	BilingualPreset  *ui.Signal[int]    // 0=上中下英, 1=上中下日, 2=上英下中, 3=上日下中, 4=上中下外
+	FilterEngine     *ui.Signal[int]    // 0=SubForge内置Mod引擎, 1=标准libass严格兼容, 2=外置CSRI DLL桥接
+	ModCSRIStatus    *ui.Signal[string] // ProbeVSFilterModCSRI() status
+	PreviewPresetKey *ui.Signal[string] // Non-destructive live template preview key ("" = off)
+	TemplateCatIdx   *ui.Signal[int] // 0=双语规范, 1=VSFilterMod, 2=花字, 3=特效, 4=翻译注释, 5=歌词卡拉OK, 6=自定义
+	FansubIssues     *ui.Signal[[]ass.FansubIssue]
+	TextIssues       *ui.Signal[[]ass.TextCheckIssue]
+
+	// Custom Templates & Multi-Language Custom Preview Texts (persisted in .subforge_templates.json)
+	CustomTemplates  *ui.Signal[[]ass.CustomTemplate]
+	CustomPreviewTxt *ui.Signal[map[string]string]
+	CustomTplName    *ui.Signal[string]
+
+	// Bilingual Auto-Detect, Auto-Align & Merge Dialog
+	BilingualModalOpen *ui.Signal[bool]
+	BilingFileB        *ui.Signal[string]
+	BilingPasteB       *ui.Signal[string]
+	BilingInlineMode   *ui.Signal[bool]
+	BilingAutoShift    *ui.Signal[bool]
+	BilingSnapPrimary  *ui.Signal[bool]
+
+	// Fansub Text Polish, Dialogue Punctuation-to-Space, Auto-Break & SDH Cleanup Dialog
+	PolishModalOpen   *ui.Signal[bool]
+	PolishPunctSpace  *ui.Signal[bool]
+	PolishDropExclaim *ui.Signal[bool]
+	PolishPangu       *ui.Signal[bool]
+	PolishSDH         *ui.Signal[bool]
+	PolishDualSpeaker *ui.Signal[bool]
+	PolishWidthEllip  *ui.Signal[bool]
+	PolishAutoBreak   *ui.Signal[bool]
+	PolishAutoSplit   *ui.Signal[bool]
+	PolishMaxZH       *ui.Signal[float64]
+	PolishMaxEN       *ui.Signal[float64]
+
+	// Aegisub Powerhouse Modals (Shift Times Ctrl+I, TPP, Select Lines, Translation Assistant)
+	ShiftModalOpen     *ui.Signal[bool]
+	ShiftDeltaMS       *ui.Signal[string]
+	ShiftDeltaFrames   *ui.Signal[string]
+	ShiftBackward      *ui.Signal[bool]
+	ShiftSelMode       *ui.Signal[string] // "all" | "selected" | "selection_onward"
+	ShiftBoundMode     *ui.Signal[string] // "both" | "start_only" | "end_only"
+	TPPModalOpen       *ui.Signal[bool]
+	TPPEnableLead      *ui.Signal[bool]
+	TPPLeadIn          *ui.Signal[float64]
+	TPPLeadOut         *ui.Signal[float64]
+	TPPEnableGap       *ui.Signal[bool]
+	TPPGap             *ui.Signal[float64]
+	TPPBias            *ui.Signal[float64]
+	TPPEnableKF        *ui.Signal[bool]
+	TPPKFBefore        *ui.Signal[float64]
+	TPPKFAfter         *ui.Signal[float64]
+	SelectModalOpen    *ui.Signal[bool]
+	SelectPattern      *ui.Signal[string]
+	SelectRegex        *ui.Signal[bool]
+	SelectField        *ui.Signal[string]
+	SelectAction       *ui.Signal[string]
+	SelectMaxDurMS     *ui.Signal[string]
+	SelectMinCPS       *ui.Signal[string]
+	SelectOnlyComments *ui.Signal[bool]
+	TransModalOpen     *ui.Signal[bool]
+	TransOriginal      *ui.Signal[string]
+	TransDraft         *ui.Signal[string]
+	TransKeepBilingual *ui.Signal[bool]
+	TSOrgX             *ui.Signal[float64]
+	TSOrgY             *ui.Signal[float64]
+	TSScaleX           *ui.Signal[float64]
+	TSScaleY           *ui.Signal[float64]
+
+	// Subtitle Import / Export / Format Converter & Multi-Format/Res/Style Batch Export
+	IOModalOpen       *ui.Signal[bool]
+	IOActiveMode      *ui.Signal[int] // 0=导入与单文件互转, 1=一键多格式/多分辨率批量导出
+	IOImportPath      *ui.Signal[string]
+	IOExportPath      *ui.Signal[string]
+	IOPasteText       *ui.Signal[string]
+	IOTargetFmt       *ui.Signal[int] // 0=ASS, 1=SRT (16:9), 2=VTT, 3=LRC, 4=TXT
+	IOKeepHTML        *ui.Signal[bool]
+	IOMergeBiling     *ui.Signal[bool]
+	IOUTF8BOM         *ui.Signal[bool]
+	IOPreviewText     *ui.Signal[string]
+	BatchOutDir       *ui.Signal[string]
+	BatchFmtASS       *ui.Signal[bool]
+	BatchFmtSUP       *ui.Signal[bool]
+	BatchFmtSRT       *ui.Signal[bool]
+	BatchFmtVTT       *ui.Signal[bool]
+	BatchRes720p      *ui.Signal[bool]
+	BatchRes1080p     *ui.Signal[bool]
+	BatchRes4K        *ui.Signal[bool]
+	BatchRangeSDR     *ui.Signal[bool]
+	BatchRangeHDR     *ui.Signal[bool]
+	BatchStyleCurrent *ui.Signal[bool]
+	BatchStyleZHEn    *ui.Signal[bool]
+	BatchStyleZHJa    *ui.Signal[bool]
+	BatchStyleZHOnly  *ui.Signal[bool]
+	BatchIncludeTC    *ui.Signal[bool]
+	BatchLastSummary  *ui.Signal[string]
+
+	// Video Pan, Zoom & Vertical Letterbox Black-Bar Padding (16:9 / 16:10 / 4:3 / Manual Top+Bottom)
+	VideoZoom         *ui.Signal[float64] // 0.5 .. 4.0
+	VideoPanX         *ui.Signal[float64] // pixels
+	VideoPanY         *ui.Signal[float64] // pixels
+	PadModalOpen      *ui.Signal[bool]
+	VideoPadMode      *ui.Signal[string]  // "none" | "16:9" | "16:10" | "4:3" | "custom"
+	VideoPadTopPx     *ui.Signal[float64] // 0..600 px
+	VideoPadBottomPx  *ui.Signal[float64] // 0..600 px
+	VideoPadSummary   *ui.Signal[string]  // "原画" | "16:9 (+138/+138)" | ...
+	ScriptModalOpen   *ui.Signal[bool]
+	ScriptPlayResX    *ui.Signal[string]
+	ScriptPlayResY    *ui.Signal[string]
+	ScriptLayoutResX  *ui.Signal[string]
+	ScriptLayoutResY  *ui.Signal[string]
+	ScriptYCbCrMatrix *ui.Signal[string]
+	ResSyncWarning    *ui.Signal[string]
+	RetimeSrcStart    *ui.Signal[string]
+	RetimeSrcEnd      *ui.Signal[string]
+	RetimeDstStart    *ui.Signal[string]
+	RetimeDstEnd      *ui.Signal[string]
+
+	// Timing studio signals
+	SelectedID      *ui.Signal[uint64]
+	SelectedSet     *ui.Set[uint64]
+	IsPlaying       *ui.Signal[bool]
+	CurrentMS       *ui.Signal[int64]
+	FilterMode      *ui.Signal[string] // "all" | "dialogue" | "fx" | "warn"
+	ShowTracks      *ui.Signal[bool]
+	AudioViewMode   *ui.Signal[string] // "hybrid" | "wave" | "spec"
+	WaveZoom        *ui.Signal[float64]
+	KaraokeMode     *ui.Signal[bool]
+	OnnxSnap        *ui.Signal[bool]
+	SoftNewlineMode *ui.Signal[bool] // Shift+Enter emits \n instead of \N (Aegisub 3.5.0)
+	EditText        *ui.Signal[string]
+	EditStartStr    *ui.Signal[string]
+	EditEndStr      *ui.Signal[string]
+	EditStyle       *ui.Signal[string]
+	EditActor       *ui.Signal[string]
+	EditLayer       *ui.Signal[string]
+	editOrigID      uint64
+	editOrigText    string
+	editLiveDirty   bool
+	ActiveLineCPS   *ui.Signal[float64]
+	Rows            *ui.Signal[[]EventRow]
+	QCIssues        *ui.Signal[[]fx.QCIssue]
+	Folds           []ass.FoldGroup
+
+	// Native MyGo v1.0 ultra-fluid UX signals (Table Sort, Inline FindBar, ColorWell, Native Toast, Frame Cache)
+	TableSort       *ui.Signal[ui.SortOrder]
+	InlineFindOpen  *ui.Signal[bool]
+	InlineFindQuery *ui.Signal[string]
+	InlineFindIndex *ui.Signal[int]
+	StylePrimaryCol *ui.Signal[style.Color]
+	StyleOutlineCol *ui.Signal[style.Color]
+	uiCtx           *ui.Context
+	lastVideoFrame  int64
+
+	// Find/Replace & Style Manager modals (including Aegisub 3.5.0 BorderStyle=4 & Encoding=-1)
+	FindModalOpen     *ui.Signal[bool]
+	FindQuery         *ui.Signal[string]
+	FindReplacement   *ui.Signal[string]
+	FindRegex         *ui.Signal[bool]
+	FindScope         *ui.Signal[string] // "text" | "tags" | "all"
+	StyleModalOpen    *ui.Signal[bool]
+	StyleSelectedName *ui.Signal[string]
+	StyleFontName     *ui.Signal[string]
+	StyleFontSize     *ui.Signal[float64]
+	StyleOutline      *ui.Signal[float64]
+	StyleShadow       *ui.Signal[float64]
+	StyleAlignment    *ui.Signal[int]
+	StyleBold         *ui.Signal[bool]
+	StyleItalic       *ui.Signal[bool]
+	StyleBorderStyle  *ui.Signal[int]     // 1=Outline+Shadow, 3=Per-line Box, 4=libass Whole-Event Box
+	StyleEncoding     *ui.Signal[int]     // 1=Default, -1=libass Bidi/RTL
+	StylePrimaryColor *ui.Signal[string]  // &HAABBGGRR
+	StyleOutlineColor *ui.Signal[string]  // &HAABBGGRR
+	StyleScaleX       *ui.Signal[float64] // %
+	StyleScaleY       *ui.Signal[float64] // %
+	StyleSpacing      *ui.Signal[float64] // px
+
+	// Typesetting & Native FX signals (0=\pos, 1=Quad, 2=Rect \clip, 3=Vector \clip(m l), 4=Eyedropper)
+	TSTool           *ui.Signal[int]
+	FXFontSize       *ui.Signal[float64]
+	FXBorder         *ui.Signal[float64]
+	FXBlur           *ui.Signal[float64]
+	FXRotateZ        *ui.Signal[float64]
+	FXFadeIn         *ui.Signal[float64]
+	FXFadeOut        *ui.Signal[float64]
+	FXGlowOn         *ui.Signal[bool]
+	MotionCurveIdx   *ui.Signal[int]     // 0=疾出缓停, 1=弹性回弹, 2=缓入缓出, 3=线性匀速
+	MotionDurMS      *ui.Signal[float64] // 120..1200 ms
+	TSPosX           *ui.Signal[float64]
+	TSPosY           *ui.Signal[float64]
+	QuadCorners      [4][2]float64
+	ClipRect         [4]float64 // [x1, y1, x2, y2]
+	VectorClipPoints [][2]float64
+	EyedropperASS    *ui.Signal[string]
+	EyedropperHex    *ui.Signal[string]
+	ActiveHandle     int // -1 none, 0..3 corner index
+
+	// Scenarist SUP Mastering & Reverse Inspector signals
+	SUPProfile        *ui.Signal[int]
+	SUPHDRScale       *ui.Signal[float64]
+	SUPMaxBitrate     *ui.Signal[float64]
+	SUPForbidZero     *ui.Signal[bool]
+	SUPPaletteAnim    *ui.Signal[bool]
+	SUPDither         *ui.Signal[bool]
+	SUPPESOffset      *ui.Signal[string]
+	SUPSplitCurtain   *ui.Signal[float64]
+	SUPAutoFixed      *ui.Signal[bool]
+	SUPReport         *ui.Signal[*pgs.VerifyReport]
+	SUPInspectSummary *ui.Signal[string]
+	SUPDisplaySets    []pgs.DisplaySet
+
+	// Lua Automation 4 signals
+	LuaSelectedIdx *ui.Signal[int]
+	LuaBlurParam   *ui.Signal[float64]
+	LuaModeParam   *ui.Signal[string]
+	LuaBDCheck     *ui.Signal[bool]
+
+	// Local ASR, Multimodal AI Copilot & AI-Native MCP signals
+	ASRDevice        *ui.Signal[string]
+	ASRModelID       *ui.Signal[string]
+	ASRContextPrompt *ui.Signal[string]
+	ASRLocalEndpoint *ui.Signal[string]
+	ASRVAD           *ui.Signal[bool]
+	ASRForcedAligner *ui.Signal[bool]
+	ASRSingingMode   *ui.Signal[bool]
+	ASRKeyframe      *ui.Signal[bool]
+	ASRDiarize       *ui.Signal[bool]
+	ASRKaraoke       *ui.Signal[bool]
+	ASROptimalInfo   *ui.Signal[string]
+	ASRProgress      *ui.Signal[float64]
+	ASRStage         *ui.Signal[string]
+	ASRSegments      *ui.Signal[[]asr.TranscriptSegment]
+	ASRRunning       *ui.Signal[bool]
+
+	CopilotEndpoint *ui.Signal[string]
+	CopilotModel    *ui.Signal[string]
+	CopilotAPIKey   *ui.Signal[string]
+
+	MCPAddr     *ui.Signal[string]
+	MCPEnabled  *ui.Signal[bool]
+	MCPStatus   *ui.Signal[string]
+	MCPAuditLog *ui.Signal[[]string]
+
+	DataDir           string
+	Autosave          *ass.AutosaveManager
+	playCancel        context.CancelFunc
+	playGen           uint64
+	mcpServer         *mcp.Server
+	mcpHTTP           *http.Server
+	mcpListener       net.Listener
+	activeAudioPlayer *audio.Player
+}
+
+func NewStore() *Store {
+	return NewStoreWithDataDir(ResolveAppDataDir())
+}
+
+// NewStoreWithDataDir constructs a Store whose layout, custom templates, and autosave
+// files live inside dataDir (isolated from repo working directory and read-only install paths).
+func NewStoreWithDataDir(dataDir string) *Store {
+	if strings.TrimSpace(dataDir) == "" {
+		dataDir = ResolveAppDataDir()
+	}
+	_ = os.MkdirAll(dataDir, 0o755)
+	doc := ass.SampleDocument()
+	video := media.NewDemoVideoDecoder()
+	audioTrack := media.NewDemoAudioTrack(24.0)
+	rend := media.NewASSRenderer(1920, 1080)
+	luaEng := lua.NewEngine(filepath.Join(".", "scripts"))
+	asrEng := asr.NewEngine(filepath.Join(".", "models"))
+	customLib := ass.LoadCustomTemplateLibrary(filepath.Join(dataDir, "templates.json"))
+
+	st := &Store{
+		DataDir:      dataDir,
+		Doc:          doc,
+		History:      ass.NewHistory(120),
+		Video:        video,
+		Audio:        audioTrack,
+		Renderer:     rend,
+		Lua:          luaEng,
+		ASR:          asrEng,
+		VideoBitmap:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
+		SubBitmap:    ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
+
+		ActiveTab:        ui.NewSignal(0),
+		Layout:           NewLayoutSignals(filepath.Join(dataDir, "layout.json")),
+		CommandState:     command.NewState(),
+		LuaModalOpen:     ui.NewSignal(false),
+		HelpModalOpen:    ui.NewSignal(false),
+		FXPanelTab:       ui.NewSignal(2),
+		BDLiveLint:       ui.NewSignal(true),
+		ToastText:          ui.NewSignal("就绪 · Go + MyGo Windows 原生 GPU 字幕工作台（拖动分隔线可自由调整布局）"),
+		ProjectTitle:       ui.NewSignal("EP01_BD_Remux.ass"),
+		ActiveFilePath:     ui.NewSignal(""),
+		IsDirty:            ui.NewSignal(false),
+		RecentProjects:     ui.NewSignalFunc(loadRecentProjectsFile(filepath.Join(dataDir, "recent_projects.json")), func(_, _ []string) bool { return false }),
+		ExportBusy:         ui.NewSignal(false),
+		ExportProgress:     ui.NewSignal(0.0),
+		ExportProgressText: ui.NewSignal(""),
+		VideoInfoSummary:   ui.NewSignal(formatVideoSummary(video.Meta())),
+		VideoToneMap:     ui.NewSignal(true),
+		DocVersion:       ui.NewSignal(1),
+
+		SourceRangeMode:  ui.NewSignal(0),
+		SubRangeMode:     ui.NewSignal(0),
+		BilingualPreset:  ui.NewSignal(0),
+		FilterEngine:     ui.NewSignal(0),
+		ModCSRIStatus:    ui.NewSignal(media.ProbeVSFilterModCSRI().Summary),
+		PreviewPresetKey: ui.NewSignal(""),
+		TemplateCatIdx:   ui.NewSignal(0),
+		FansubIssues:     ui.NewSignalFunc([]ass.FansubIssue(nil), func(_, _ []ass.FansubIssue) bool { return false }),
+		TextIssues:       ui.NewSignalFunc([]ass.TextCheckIssue(nil), func(_, _ []ass.TextCheckIssue) bool { return false }),
+
+		CustomTemplates:  ui.NewSignalFunc(customLib.Templates, func(_, _ []ass.CustomTemplate) bool { return false }),
+		CustomPreviewTxt: ui.NewSignalFunc(customLib.CustomPreviewTxt, func(_, _ map[string]string) bool { return false }),
+		CustomTplName:    ui.NewSignal(""),
+
+		BilingualModalOpen: ui.NewSignal(false),
+		BilingFileB:        ui.NewSignal(""),
+		BilingPasteB:       ui.NewSignal(""),
+		BilingInlineMode:   ui.NewSignal(false),
+		BilingAutoShift:    ui.NewSignal(true),
+		BilingSnapPrimary:  ui.NewSignal(true),
+
+		PolishModalOpen:   ui.NewSignal(false),
+		PolishPunctSpace:  ui.NewSignal(true),
+		PolishDropExclaim: ui.NewSignal(false),
+		PolishPangu:       ui.NewSignal(true),
+		PolishSDH:         ui.NewSignal(true),
+		PolishDualSpeaker: ui.NewSignal(true),
+		PolishWidthEllip:  ui.NewSignal(true),
+		PolishAutoBreak:   ui.NewSignal(true),
+		PolishAutoSplit:   ui.NewSignal(false),
+		PolishMaxZH:       ui.NewSignal(16.0),
+		PolishMaxEN:       ui.NewSignal(42.0),
+
+		IOModalOpen:       ui.NewSignal(false),
+		IOActiveMode:      ui.NewSignal(0),
+		IOImportPath:      ui.NewSignal(""),
+		IOExportPath:      ui.NewSignal("exports/EP01_BD_Remux_16x9.srt"),
+		IOPasteText:       ui.NewSignal(""),
+		IOTargetFmt:       ui.NewSignal(1), // Default quick convert to canonical 16:9 SRT
+		IOKeepHTML:        ui.NewSignal(true),
+		IOMergeBiling:     ui.NewSignal(true),
+		IOUTF8BOM:         ui.NewSignal(true),
+		IOPreviewText:     ui.NewSignal(""),
+		BatchOutDir:       ui.NewSignal("exports/batch_release"),
+		BatchFmtASS:       ui.NewSignal(true),
+		BatchFmtSUP:       ui.NewSignal(true),
+		BatchFmtSRT:       ui.NewSignal(true),
+		BatchFmtVTT:       ui.NewSignal(false),
+		BatchRes720p:      ui.NewSignal(true),
+		BatchRes1080p:     ui.NewSignal(true),
+		BatchRes4K:        ui.NewSignal(true),
+		BatchRangeSDR:     ui.NewSignal(true),
+		BatchRangeHDR:     ui.NewSignal(false),
+		BatchStyleCurrent: ui.NewSignal(true),
+		BatchStyleZHEn:    ui.NewSignal(false),
+		BatchStyleZHJa:    ui.NewSignal(false),
+		BatchStyleZHOnly:  ui.NewSignal(false),
+		BatchIncludeTC:    ui.NewSignal(false),
+		BatchLastSummary:  ui.NewSignal("勾选目标格式、分辨率与样式后一键生成；SRT 将始终按标准 16:9 比例规范输出"),
+
+		ShiftModalOpen:     ui.NewSignal(false),
+		ShiftDeltaMS:       ui.NewSignal("500"),
+		ShiftDeltaFrames:   ui.NewSignal("0"),
+		ShiftBackward:      ui.NewSignal(false),
+		ShiftSelMode:       ui.NewSignal("all"),
+		ShiftBoundMode:     ui.NewSignal("both"),
+		TPPModalOpen:       ui.NewSignal(false),
+		TPPEnableLead:      ui.NewSignal(true),
+		TPPLeadIn:          ui.NewSignal(50.0),
+		TPPLeadOut:         ui.NewSignal(120.0),
+		TPPEnableGap:       ui.NewSignal(true),
+		TPPGap:             ui.NewSignal(280.0),
+		TPPBias:            ui.NewSignal(0.8),
+		TPPEnableKF:        ui.NewSignal(true),
+		TPPKFBefore:        ui.NewSignal(120.0),
+		TPPKFAfter:         ui.NewSignal(160.0),
+		SelectModalOpen:    ui.NewSignal(false),
+		SelectPattern:      ui.NewSignal(""),
+		SelectRegex:        ui.NewSignal(false),
+		SelectField:        ui.NewSignal("text"),
+		SelectAction:       ui.NewSignal("set"),
+		SelectMaxDurMS:     ui.NewSignal("0"),
+		SelectMinCPS:       ui.NewSignal("0"),
+		SelectOnlyComments: ui.NewSignal(false),
+		TransModalOpen:     ui.NewSignal(false),
+		TransOriginal:      ui.NewSignal(ass.StripTags(doc.Events[0].RawText)),
+		TransDraft:         ui.NewSignal(""),
+		TransKeepBilingual: ui.NewSignal(false),
+		TSOrgX:             ui.NewSignal(960.0),
+		TSOrgY:             ui.NewSignal(540.0),
+		TSScaleX:           ui.NewSignal(100.0),
+		TSScaleY:           ui.NewSignal(100.0),
+		VideoZoom:         ui.NewSignal(1.0),
+		VideoPanX:         ui.NewSignal(0.0),
+		VideoPanY:         ui.NewSignal(0.0),
+		PadModalOpen:      ui.NewSignal(false),
+		VideoPadMode:      ui.NewSignal("none"),
+		VideoPadTopPx:     ui.NewSignal(0.0),
+		VideoPadBottomPx:  ui.NewSignal(0.0),
+		VideoPadSummary:   ui.NewSignal("原画"),
+		ScriptModalOpen:   ui.NewSignal(false),
+		ScriptPlayResX:    ui.NewSignal("1920"),
+		ScriptPlayResY:    ui.NewSignal("1080"),
+		ScriptLayoutResX:  ui.NewSignal("1920"),
+		ScriptLayoutResY:  ui.NewSignal("1080"),
+		ScriptYCbCrMatrix: ui.NewSignal("TV.709"),
+		ResSyncWarning:    ui.NewSignal(""),
+		RetimeSrcStart:    ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
+		RetimeSrcEnd:      ui.NewSignal(ass.FormatTimestamp(doc.Events[len(doc.Events)-1].EndMS)),
+		RetimeDstStart:    ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
+		RetimeDstEnd:      ui.NewSignal(ass.FormatTimestamp(doc.Events[len(doc.Events)-1].EndMS)),
+
+		SelectedID:      ui.NewSignal(doc.Events[0].ID),
+		SelectedSet:     ui.NewSet(doc.Events[0].ID),
+		IsPlaying:       ui.NewSignal(false),
+		CurrentMS:       ui.NewSignal(doc.Events[0].StartMS + 400),
+		FilterMode:      ui.NewSignal("all"),
+		ShowTracks:      ui.NewSignal(false),
+		AudioViewMode:   ui.NewSignal("hybrid"),
+		WaveZoom:        ui.NewSignal(2.0),
+		KaraokeMode:     ui.NewSignal(false),
+		OnnxSnap:        ui.NewSignal(true),
+		SoftNewlineMode: ui.NewSignal(false),
+		EditText:        ui.NewSignal(doc.Events[0].RawText),
+		EditStartStr:    ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
+		EditEndStr:      ui.NewSignal(ass.FormatTimestamp(doc.Events[0].EndMS)),
+		EditStyle:       ui.NewSignal(doc.Events[0].Style),
+		EditActor:       ui.NewSignal(doc.Events[0].Actor),
+		EditLayer:       ui.NewSignal(fmt.Sprintf("L%d", doc.Events[0].Layer)),
+		editOrigID:      doc.Events[0].ID,
+		editOrigText:    doc.Events[0].RawText,
+		ActiveLineCPS:   ui.NewSignal(fx.ComputeLineCPS(doc.Events[0])),
+		Rows:            ui.NewSignalFunc([]EventRow(nil), func(_, _ []EventRow) bool { return false }),
+		QCIssues:        ui.NewSignalFunc([]fx.QCIssue(nil), func(_, _ []fx.QCIssue) bool { return false }),
+
+		TableSort:       ui.NewSignal(ui.SortOrder{}),
+		InlineFindOpen:  ui.NewSignal(false),
+		InlineFindQuery: ui.NewSignal(""),
+		InlineFindIndex: ui.NewSignal(0),
+		StylePrimaryCol: ui.NewSignal(ASSColorToStyle(doc.Styles[0].PrimaryColour)),
+		StyleOutlineCol: ui.NewSignal(ASSColorToStyle(doc.Styles[0].OutlineColour)),
+		lastVideoFrame:  -1,
+
+		FindModalOpen:     ui.NewSignal(false),
+		FindQuery:         ui.NewSignal(""),
+		FindReplacement:   ui.NewSignal(""),
+		FindRegex:         ui.NewSignal(false),
+		FindScope:         ui.NewSignal("text"),
+		StyleModalOpen:    ui.NewSignal(false),
+		StyleSelectedName: ui.NewSignal("Default"),
+		StyleFontName:     ui.NewSignal(doc.Styles[0].Fontname),
+		StyleFontSize:     ui.NewSignal(doc.Styles[0].Fontsize),
+		StyleOutline:      ui.NewSignal(doc.Styles[0].Outline),
+		StyleShadow:       ui.NewSignal(doc.Styles[0].Shadow),
+		StyleAlignment:    ui.NewSignal(doc.Styles[0].Alignment),
+		StyleBold:         ui.NewSignal(doc.Styles[0].Bold != 0),
+		StyleItalic:       ui.NewSignal(doc.Styles[0].Italic != 0),
+		StyleBorderStyle:  ui.NewSignal(doc.Styles[0].BorderStyle),
+		StyleEncoding:     ui.NewSignal(doc.Styles[0].Encoding),
+		StylePrimaryColor: ui.NewSignal(doc.Styles[0].PrimaryColour),
+		StyleOutlineColor: ui.NewSignal(doc.Styles[0].OutlineColour),
+		StyleScaleX:       ui.NewSignal(doc.Styles[0].ScaleX),
+		StyleScaleY:       ui.NewSignal(doc.Styles[0].ScaleY),
+		StyleSpacing:      ui.NewSignal(doc.Styles[0].Spacing),
+
+		TSTool:        ui.NewSignal(0),
+		FXFontSize:    ui.NewSignal(56.0),
+		FXBorder:      ui.NewSignal(2.5),
+		FXBlur:        ui.NewSignal(2.0),
+		FXRotateZ:     ui.NewSignal(0.0),
+		FXFadeIn:       ui.NewSignal(250.0),
+		FXFadeOut:      ui.NewSignal(250.0),
+		FXGlowOn:       ui.NewSignal(true),
+		MotionCurveIdx: ui.NewSignal(0),
+		MotionDurMS:    ui.NewSignal(320.0),
+		TSPosX:        ui.NewSignal(960.0),
+		TSPosY:        ui.NewSignal(540.0),
+		QuadCorners:   [4][2]float64{{680, 420}, {1240, 400}, {1220, 620}, {660, 640}},
+		ClipRect:      [4]float64{320, 220, 1600, 860},
+		EyedropperASS: ui.NewSignal("&HFFFFFF&"),
+		EyedropperHex: ui.NewSignal("#FFFFFF"),
+		ActiveHandle:  -1,
+
+		SUPProfile:        ui.NewSignal(int(pgs.ProfileScenaristDirectMux)),
+		SUPHDRScale:       ui.NewSignal(72.0),
+		SUPMaxBitrate:     ui.NewSignal(12000.0),
+		SUPForbidZero:     ui.NewSignal(true),
+		SUPPaletteAnim:    ui.NewSignal(true),
+		SUPDither:         ui.NewSignal(false),
+		SUPPESOffset:      ui.NewSignal("01:00:00:00"),
+		SUPSplitCurtain:   ui.NewSignal(50.0),
+		SUPAutoFixed:      ui.NewSignal(false),
+		SUPReport:         ui.NewSignal[*pgs.VerifyReport](nil),
+		SUPInspectSummary: ui.NewSignal("拖入外部 .sup 文件即可逆向解析大金合规性与双窗分布"),
+
+		LuaSelectedIdx: ui.NewSignal(0),
+		LuaBlurParam:   ui.NewSignal(2.5),
+		LuaModeParam:   ui.NewSignal("音节级 (syl)"),
+		LuaBDCheck:     ui.NewSignal(true),
+
+		ASRDevice:        ui.NewSignal(string(asr.DeviceDirectML)),
+		ASRModelID:       ui.NewSignal("qwen3-asr-0.6b-int8"),
+		ASRContextPrompt: ui.NewSignal("星海, 观星台, 蓝光母版, 角色名/专有名词词表"),
+		ASRLocalEndpoint: ui.NewSignal(""),
+		ASRVAD:           ui.NewSignal(true),
+		ASRForcedAligner: ui.NewSignal(true),
+		ASRSingingMode:   ui.NewSignal(true),
+		ASRKeyframe:      ui.NewSignal(true),
+		ASRDiarize:       ui.NewSignal(true),
+		ASRKaraoke:       ui.NewSignal(false),
+		ASROptimalInfo:   ui.NewSignal(asr.OptimalInferenceConfig("qwen3-asr-0.6b-int8", asr.DeviceDirectML, 0).Summary()),
+		ASRProgress:      ui.NewSignal(0.0),
+		ASRStage:         ui.NewSignal("就绪 · 已自动应用 Qwen3-ASR-0.6B 最优推理配置"),
+		ASRSegments:      ui.NewSignalFunc([]asr.TranscriptSegment(nil), func(_, _ []asr.TranscriptSegment) bool { return false }),
+		ASRRunning:       ui.NewSignal(false),
+
+		CopilotEndpoint: ui.NewSignal("http://127.0.0.1:11434/v1"),
+		CopilotModel:    ui.NewSignal("qwen2.5vl:7b"),
+		CopilotAPIKey:   ui.NewSignal(""),
+
+		MCPAddr:     ui.NewSignal("127.0.0.1:7410"),
+		MCPEnabled:  ui.NewSignal(false),
+		MCPStatus:   ui.NewSignal("AI-Native MCP 就绪 · 暴露 27 项字幕/多规格导出/双语/简繁/字体/FX/大金过水工具"),
+		MCPAuditLog: ui.NewSignalFunc([]string(nil), func(_, _ []string) bool { return false }),
+		Autosave:    ass.NewAutosaveManager(filepath.Join(dataDir, "autosave"), 12),
+	}
+
+	st.CheckVideoScriptSync()
+	st.RefreshDerived()
+	st.RunScenaristCheck(false)
+	return st
+}
+
+func (s *Store) Close() {
+	s.StopPlayback()
+	s.StopMCPServer()
+	if s.activeAudioPlayer != nil {
+		s.activeAudioPlayer.Close()
+	}
+	if s.Video != nil {
+		_ = s.Video.Close()
+	}
+	if s.Renderer != nil {
+		_ = s.Renderer.Close()
+	}
+	if s.Lua != nil {
+		_ = s.Lua.Close()
+	}
+}
+
+func (s *Store) Notify(msg string) {
+	s.ToastText.Set(msg)
+}
+
+func (s *Store) RefreshDerived() {
+	fps := s.Video.Meta().FPS()
+	issues := fx.RunQC(s.Doc, fps)
+	s.QCIssues.Set(issues)
+	s.FansubIssues.Set(ass.LintFansubDocument(s.Doc, s.ActiveSubRangeMode(), s.ActiveFilterEngine()))
+	s.TextIssues.Set(ass.CheckSubtitleTextQuality(s.Doc, int(s.PolishMaxZH.Peek()), int(s.PolishMaxEN.Peek())))
+
+	issueByID := map[uint64]fx.QCIssue{}
+	for _, iss := range issues {
+		issueByID[iss.EventID] = iss
+	}
+	bdErrByID := map[uint64]bool{}
+	if rep := s.SUPReport.Peek(); rep != nil && !rep.Passed {
+		for _, iss := range rep.Issues {
+			for _, id := range iss.EventIDs {
+				bdErrByID[id] = true
+			}
+		}
+	}
+
+	// Build arch1t3cht Line Folding lookup maps
+	foldFirst := map[uint64]*ass.FoldGroup{}
+	foldHidden := map[uint64]bool{}
+	for i := range s.Folds {
+		fg := &s.Folds[i]
+		if len(fg.EventIDs) == 0 {
+			continue
+		}
+		foldFirst[fg.EventIDs[0]] = fg
+		if fg.Collapsed {
+			for _, id := range fg.EventIDs[1:] {
+				foldHidden[id] = true
+			}
+		}
+	}
+
+	filter := s.FilterMode.Peek()
+	rows := make([]EventRow, 0, len(s.Doc.Events))
+	for i, ev := range s.Doc.Events {
+		if foldHidden[ev.ID] {
+			continue
+		}
+		_, hasQC := issueByID[ev.ID]
+		hasBD := bdErrByID[ev.ID]
+		isFX := ev.Style != "Default" && ev.Style != "ASR_Track"
+
+		switch filter {
+		case "dialogue":
+			if isFX {
+				continue
+			}
+		case "fx":
+			if !isFX {
+				continue
+			}
+		case "warn":
+			if !hasQC && !hasBD {
+				continue
+			}
+		}
+
+		status := "正常"
+		if ev.IsComment {
+			status = "注释"
+		} else if hasBD {
+			status = "大金超标"
+		} else if hasQC {
+			status = qcStatusLabel(issueByID[ev.ID].Code)
+		}
+		frames := max(1, int(float64(ev.DurationMS())*fps/1000.0))
+		cps := fx.ComputeLineCPS(ev)
+
+		row := EventRow{
+			Index:      i + 1,
+			ID:         ev.ID,
+			IsComment:  ev.IsComment,
+			Layer:      ev.Layer,
+			StartMS:    ev.StartMS,
+			EndMS:      ev.EndMS,
+			Style:      ev.Style,
+			Actor:      ev.Actor,
+			RawText:    ev.RawText,
+			Frames:     frames,
+			CPS:        cps,
+			StatusTag:  status,
+			HasWarning: hasQC,
+			HasBDError: hasBD,
+		}
+		if fg := foldFirst[ev.ID]; fg != nil {
+			row.IsFoldHeader = true
+			row.FoldID = fg.ID
+			row.FoldCount = len(fg.EventIDs)
+			row.FoldCollapsed = fg.Collapsed
+			if fg.Collapsed {
+				row.RawText = fmt.Sprintf("▶ [%s · 已折叠 %d 行] %s", fg.Name, len(fg.EventIDs), ev.RawText)
+			}
+		}
+		rows = append(rows, row)
+	}
+	sortEventRows(rows, s.TableSort.Peek())
+	s.Rows.Set(rows)
+	if _, ev := s.Doc.FindEventByID(s.SelectedID.Peek()); ev != nil {
+		s.editLiveDirty = false
+		s.editOrigID = ev.ID
+		s.editOrigText = ev.RawText
+		if s.EditText.Peek() != ev.RawText {
+			s.EditText.Set(ev.RawText)
+		}
+		s.SyncActiveEventMetaSignals(ev)
+	}
+	if s.Doc != nil && s.Doc.Version > 1 {
+		s.IsDirty.Set(true)
+	}
+	s.DocVersion.Update(func(v int) int { return v + 1 })
+}
+
+func (s *Store) SelectEvent(id uint64) {
+	if id != s.SelectedID.Peek() {
+		s.FlushActiveEdit()
+	}
+	_, ev := s.Doc.FindEventByID(id)
+	if ev == nil {
+		return
+	}
+	s.SelectedID.Set(id)
+	s.CurrentMS.Set((ev.StartMS + ev.EndMS) / 2)
+	s.editLiveDirty = false
+	s.editOrigID = ev.ID
+	s.editOrigText = ev.RawText
+	s.EditText.Set(ev.RawText)
+	s.SyncActiveEventMetaSignals(ev)
+	if x, y, ok := ass.ExtractPos(ev.RawText); ok {
+		s.TSPosX.Set(x)
+		s.TSPosY.Set(y)
+	}
+	s.RefreshVideoFrame()
+}
+
+func (s *Store) RefreshVideoFrame() {
+	if s.Video == nil || s.VideoBitmap == nil {
+		return
+	}
+	ms := s.CurrentMS.Peek()
+	fi := s.Video.Meta().FrameIndexAt(ms)
+	if fi != s.lastVideoFrame || s.lastYUV == nil {
+		yuv, err := s.Video.DecodeFrame(fi)
+		if err == nil && yuv != nil {
+			s.lastYUV = yuv
+			s.lastVideoFrame = fi
+			s.VideoBitmap.UpdateYUV(&ui.YUVImage{
+				Format:  ui.I420,
+				Width:   yuv.Width,
+				Height:  yuv.Height,
+				Planes:  [3][]byte{yuv.Y, yuv.U, yuv.V},
+				Strides: [3]int{yuv.StrideY, yuv.StrideUV, yuv.StrideUV},
+				Matrix:  ui.BT709,
+			})
+		}
+	}
+	if s.Renderer != nil && s.SubBitmap != nil {
+		renderDoc := s.Doc
+		renderMS := ms
+		if key := s.PreviewPresetKey.Peek(); key != "" {
+			if strings.HasPrefix(key, "custom:") {
+				if tpl, ok := s.FindCustomTemplate(strings.TrimPrefix(key, "custom:")); ok {
+					renderDoc = ass.BuildCustomTemplatePreviewDoc(tpl, s.ActiveBilingualPreset(), s.ActiveSubRangeMode(), s.SUPHDRScale.Peek()/100.0)
+				}
+			} else {
+				baseTxt := ""
+				customTxt := s.CustomPreviewTxt.Peek()
+				if zh := strings.TrimSpace(customTxt["zh"]); zh != "" {
+					baseTxt = zh
+				} else if _, ev := s.Doc.FindEventByID(s.SelectedID.Peek()); ev != nil {
+					baseTxt = ass.StripTags(ev.RawText)
+				}
+				renderDoc = ass.BuildNonDestructivePreviewDoc(key, s.ActiveBilingualPreset(), s.ActiveSubRangeMode(), s.SUPHDRScale.Peek()/100.0, baseTxt)
+			}
+			renderMS = 900
+		}
+		subW, subH := 640, 360
+		if s.lastYUV != nil && s.lastYUV.Width > 0 && s.lastYUV.Height > 0 {
+			subW, subH = s.lastYUV.Width, s.lastYUV.Height
+		}
+		if rgba, err := s.Renderer.RenderCanvasRGBA(renderDoc, renderMS, subW, subH); err == nil {
+			s.SubBitmap.Update(&image.RGBA{
+				Pix:    rgba,
+				Stride: subW * 4,
+				Rect:   image.Rect(0, 0, subW, subH),
+			})
+		}
+	}
+}
+
+func (s *Store) UpdateActiveText(newText string) {
+	id := s.SelectedID.Peek()
+	_, ev := s.Doc.FindEventByID(id)
+	if ev == nil || ev.RawText == newText {
+		return
+	}
+	_ = s.History.Commit(s.Doc, "编辑文本", func(d *ass.Document) error {
+		if _, target := d.FindEventByID(id); target != nil {
+			target.RawText = newText
+		}
+		return nil
+	})
+	s.RefreshDerived()
+	s.RefreshVideoFrame()
+}
+
+// PreviewActiveEventBoundary updates the active line's boundary live during a drag gesture
+// without pushing redundant entries onto the Undo stack (call CommitActiveEventBoundary on release).
+func (s *Store) PreviewActiveEventBoundary(ms int64, isEnd bool) {
+	id := s.SelectedID.Peek()
+	_, ev := s.Doc.FindEventByID(id)
+	if ev == nil {
+		return
+	}
+	changed := false
+	if isEnd {
+		if ms > ev.StartMS+80 && ev.EndMS != ms {
+			ev.EndMS = ms
+			changed = true
+		}
+	} else {
+		if ms < ev.EndMS-80 && ev.StartMS != ms {
+			ev.StartMS = ms
+			changed = true
+		}
+	}
+	if changed {
+		s.Doc.BumpVersion()
+		s.DocVersion.Update(func(v int) int { return v + 1 })
+	}
+}
+
+// CommitActiveEventBoundary records a coalesced drag gesture as a single Undo history entry.
+func (s *Store) CommitActiveEventBoundary(origStartMS, origEndMS int64) {
+	id := s.SelectedID.Peek()
+	_, ev := s.Doc.FindEventByID(id)
+	if ev == nil {
+		return
+	}
+	finalStart, finalEnd := ev.StartMS, ev.EndMS
+	if finalStart == origStartMS && finalEnd == origEndMS {
+		return
+	}
+	// Restore original before History.Commit snapshots pre-state, then apply final bounds
+	ev.StartMS, ev.EndMS = origStartMS, origEndMS
+	_ = s.History.Commit(s.Doc, "调整时间轴", func(d *ass.Document) error {
+		if _, target := d.FindEventByID(id); target != nil {
+			target.StartMS = finalStart
+			target.EndMS = finalEnd
+		}
+		return nil
+	})
+	s.RefreshDerived()
+	s.RefreshVideoFrame()
+	s.Notify(fmt.Sprintf("已更新行时间 → %s ~ %s", ass.FormatTimestamp(finalStart), ass.FormatTimestamp(finalEnd)))
+}
+
+func (s *Store) SetActiveEventBoundary(ms int64, isEnd bool) {
+	id := s.SelectedID.Peek()
+	_, ev := s.Doc.FindEventByID(id)
+	if ev == nil {
+		return
+	}
+	_ = s.History.Commit(s.Doc, "调整时间轴", func(d *ass.Document) error {
+		_, target := d.FindEventByID(id)
+		if target == nil {
+			return nil
+		}
+		if isEnd {
+			if ms > target.StartMS+80 {
+				target.EndMS = ms
+			}
+		} else {
+			if ms < target.EndMS-80 {
+				target.StartMS = ms
+			}
+		}
+		return nil
+	})
+	s.RefreshDerived()
+	s.RefreshVideoFrame()
+	s.Notify(fmt.Sprintf("已更新行时间 → %s", ass.FormatTimestamp(ms)))
+}
+
+func (s *Store) reconcileSelectionAfterHistory() {
+	id := s.SelectedID.Peek()
+	if _, ev := s.Doc.FindEventByID(id); ev != nil {
+		s.editOrigID = ev.ID
+		s.editOrigText = ev.RawText
+		s.EditText.Set(ev.RawText)
+		s.SyncActiveEventMetaSignals(ev)
+		return
+	}
+	if len(s.Doc.Events) > 0 {
+		first := s.Doc.Events[0]
+		s.SelectedSet.Clear()
+		s.SelectedSet.Add(first.ID)
+		s.SelectedID.Set(first.ID)
+		s.editOrigID = first.ID
+		s.editOrigText = first.RawText
+		s.EditText.Set(first.RawText)
+		s.SyncActiveEventMetaSignals(first)
+	} else {
+		s.SelectedSet.Clear()
+		s.SelectedID.Set(0)
+		s.editOrigID = 0
+		s.editOrigText = ""
+		s.EditText.Set("")
+		s.SyncActiveEventMetaSignals(nil)
+	}
+}
+
+func (s *Store) Undo() {
+	s.FlushActiveEdit()
+	if label, ok := s.History.Undo(s.Doc); ok {
+		s.reconcileSelectionAfterHistory()
+		s.RefreshDerived()
+		s.RefreshVideoFrame()
+		s.Notify("已撤销: " + label)
+	}
+}
+
+func (s *Store) Redo() {
+	if label, ok := s.History.Redo(s.Doc); ok {
+		s.reconcileSelectionAfterHistory()
+		s.RefreshDerived()
+		s.RefreshVideoFrame()
+		s.Notify("已重做: " + label)
+	}
+}
+
+// AuditionSnippet plays classic Aegisub Q/W/E/R audio previews via mygo/audio (zero-CGO WASAPI).
+func (s *Store) AuditionSnippet(mode string) {
+	_, ev := s.Doc.FindEventByID(s.SelectedID.Peek())
+	if ev == nil || s.Audio == nil {
+		return
+	}
+	var t0, t1 int64
+	switch mode {
+	case "Q":
+		t0, t1 = max(0, ev.StartMS-500), ev.StartMS
+	case "W":
+		t0, t1 = ev.EndMS, ev.EndMS+500
+	case "E":
+		t0, t1 = ev.StartMS, min(ev.EndMS, ev.StartMS+500)
+	default: // "R"
+		t0, t1 = ev.StartMS, ev.EndMS
+	}
+	s.mu.Lock()
+	if s.activeAudioPlayer != nil {
+		s.activeAudioPlayer.Close()
+	}
+	dec := media.NewSegmentPCMDecoder(s.Audio, t0, t1)
+	pl := audio.NewPlayer(dec)
+	s.activeAudioPlayer = pl
+	s.mu.Unlock()
+	pl.Play()
+	s.Notify(fmt.Sprintf("试听 [%s] %s → %s", mode, ass.FormatTimestamp(t0), ass.FormatTimestamp(t1)))
+}
+
+// ApplyNativeFX applies the live FX Inspector settings to all selected subtitle lines.
+func (s *Store) ApplyNativeFX(kind string) {
+	s.FlushActiveEdit()
+	id := s.SelectedID.Peek()
+	sel := s.ActiveTargetIDs()
+	var msg string
+	_ = s.History.Commit(s.Doc, "应用原生 FX: "+kind, func(d *ass.Document) error {
+		switch kind {
+		case "glow":
+			n := fx.ApplyBlurAndGlow(d, sel, s.FXBlur.Peek(), s.FXBorder.Peek()+1.5, "#38BDF8")
+			msg = fmt.Sprintf("Blur & Glow 完成：生成 %d 组外发光分层", n)
+		case "colorize":
+			n := fx.ApplyColorizeGradient(d, sel, "#F8FAFC", "#38BDF8")
+			msg = fmt.Sprintf("Colorize 完成：已对 %d 行生成逐字渐变", n)
+		case "fade":
+			n := fx.ApplyFadeWorks(d, sel, int(s.FXFadeIn.Peek()), int(s.FXFadeOut.Peek()))
+			msg = fmt.Sprintf("FadeWorks 完成：已应用 \\fad(%d,%d) 至 %d 行", int(s.FXFadeIn.Peek()), int(s.FXFadeOut.Peek()), n)
+		case "hydra":
+			n := fx.ApplyHYDRA(d, sel, map[string]string{
+				"pos":  fmt.Sprintf("(%.0f,%.0f)", s.TSPosX.Peek(), s.TSPosY.Peek()),
+				"fs":   fmt.Sprintf("%.0f", s.FXFontSize.Peek()),
+				"bord": fmt.Sprintf("%.1f", s.FXBorder.Peek()),
+				"blur": fmt.Sprintf("%.1f", s.FXBlur.Peek()),
+				"frz":  fmt.Sprintf("%.0f", s.FXRotateZ.Peek()),
+			})
+			msg = fmt.Sprintf("HYDRA 批量标签已写入 %d 行", n)
+		case "fbf":
+			n := fx.BakeFBF(d, sel, s.Video.Meta().FPS())
+			msg = fmt.Sprintf("FBF-ifier 完成：已将 %d 行烘焙为逐帧静态行", n)
+		case "cleanup":
+			n := fx.ScriptCleanup(d)
+			msg = fmt.Sprintf("ScriptCleanup 完成：清理 %d 处冗余标签/空行", n)
+		case "centertimes":
+			n := fx.CenterTimes(d, s.Video.Meta().FPS())
+			msg = fmt.Sprintf("Center Times 完成：已居中校准 %d 行帧时间戳", n)
+		case "snapkf":
+			n := fx.SnapToKeyframes(d, s.Video.Meta().KeyframesMS, 250)
+			msg = fmt.Sprintf("ShiftCut 关键帧吸附完成：对齐 %d 处边界", n)
+		case "sushi":
+			shift, conf := fx.ComputeAudioShiftMS(s.Audio.Samples, s.Audio.Samples, s.Audio.SampleRate, 2.0)
+			fx.ShiftDocument(d, shift)
+			msg = fmt.Sprintf("Sushi 声纹对轴完成：偏移 %+dms (置信度 %.0f%%)", shift, conf*100)
+		case "fonts":
+			usages := fx.AnalyzeFonts(d)
+			missing := 0
+			missingGlyphs := 0
+			totalGlyphs := 0
+			for _, u := range usages {
+				totalGlyphs += u.UniqueGlyphs
+				missingGlyphs += len(u.MissingGlyphs)
+				if u.Missing {
+					missing++
+				}
+			}
+			msg = fmt.Sprintf("SFNT 字体深度体检：%d 字体族 / %d 独立字形 / %d 缺字体 / %d 缺字形(豆腐块)", len(usages), totalGlyphs, missing, missingGlyphs)
+		case "typewriter":
+			n := fx.ApplyTypewriter(d, sel, 55)
+			msg = fmt.Sprintf("打字机逐字显现已应用至 %d 行", n)
+		case "rgb_glitch":
+			n := fx.ApplyRGBGlitch(d, sel, 4.5)
+			msg = fmt.Sprintf("RGB 故障分色完成：生成 %d 组 3 层色差分离", n)
+		case "neon_pulse":
+			n := fx.ApplyNeonPulse(d, sel, "#38BDF8")
+			msg = fmt.Sprintf("霓虹呼吸光效完成：生成 %d 组动态 \\t(\\blur) 光晕", n)
+		case "clip_wipe":
+			n := fx.ApplyClipWipe(d, sel, 450)
+			msg = fmt.Sprintf("矢量 \\clip 卷帘擦除已应用至 %d 行", n)
+		case "karaoke_sparkle":
+			n := fx.ApplyKaraokeSparkleFX(d, sel, "#38BDF8")
+			msg = fmt.Sprintf("卡拉OK粒子星光完成：生成 %d 枚 \\p1 矢量星芒", n)
+		case "split_bilingual":
+			n := fx.SplitBilingual(d, sel, "Default", "Secondary_Sub")
+			msg = fmt.Sprintf("双语自动拆轨完成：已拆分 %d 行双语字幕", n)
+		}
+		return nil
+	})
+	if _, ev := s.Doc.FindEventByID(id); ev != nil {
+		s.EditText.Set(ev.RawText)
+	}
+	s.RefreshDerived()
+	s.RefreshVideoFrame()
+	if msg != "" {
+		s.Notify(msg)
+	}
+}
+
+func (s *Store) CurrentPGOptions(autoFix bool) pgs.EncodeOptions {
+	prof := pgs.ComplianceProfile(s.SUPProfile.Peek())
+	opt := pgs.DefaultScenaristDirectOptions()
+	if prof == pgs.ProfileScenaristSafe {
+		opt = pgs.DefaultScenaristSafeOptions()
+	} else {
+		opt.Profile = prof
+		if prof == pgs.ProfileStreaming4KSUP {
+			opt.CanvasWidth, opt.CanvasHeight = 3840, 2160
+		}
+	}
+	opt.MaxBitrateKbps = int(s.SUPMaxBitrate.Peek())
+	opt.ForbidIndexZero = s.SUPForbidZero.Peek()
+	opt.PaletteAnim = s.SUPPaletteAnim.Peek()
+	opt.Dither = s.SUPDither.Peek()
+	opt.PESOffsetTC = s.SUPPESOffset.Peek()
+	opt.AutoFix = autoFix
+	s.syncColorMatrixToPGOptions(&opt)
+	return opt
+}
+
+// RunScenaristCheck executes the full streaming PGS encoder + Virtual Scenarist Verifier.
+func (s *Store) RunScenaristCheck(autoFix bool) {
+	opt := s.CurrentPGOptions(autoFix)
+	sets, rep, err := pgs.EncodeDocument(s.Doc, s.Renderer, pgs.FastGoQuantizer{}, opt)
+	if err != nil {
+		s.Notify("大金校验失败: " + err.Error())
+		return
+	}
+	s.SUPDisplaySets = sets
+	s.SUPReport.Set(rep)
+	s.SUPAutoFixed.Set(autoFix && rep.Passed)
+	s.RefreshDerived()
+	if rep.Passed {
+		s.Notify(fmt.Sprintf("✓ 虚拟大金体检 PASS：%d DisplaySets，峰值 %d kbps，可直接导出 PES+MUI / SUP", rep.DisplaySetCount, rep.PeakBitrateKbps))
+	} else {
+		s.Notify(fmt.Sprintf("⚠️ 检出 %d 项大金合规告警（峰值 %d kbps），可点击「一键智能过水降级」", len(rep.Issues), rep.PeakBitrateKbps))
+	}
+}
+
+// ExportScenaristBundle writes .sup + .pes + .mui to outDir.
+func (s *Store) ExportScenaristBundle(outDir string) error {
+	if len(s.SUPDisplaySets) == 0 {
+		s.RunScenaristCheck(true)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	base := strings.TrimSuffix(filepath.Base(s.ProjectTitle.Peek()), filepath.Ext(s.ProjectTitle.Peek()))
+	if base == "" {
+		base = "subforge_out"
+	}
+	supPath := filepath.Join(outDir, base+".sup")
+	pesPath := filepath.Join(outDir, base+".pes")
+	muiPath := filepath.Join(outDir, base+".mui")
+
+	supF, err := os.Create(supPath)
+	if err != nil {
+		return err
+	}
+	defer supF.Close()
+	if err := pgs.WriteSUP(supF, s.SUPDisplaySets); err != nil {
+		return err
+	}
+
+	pesF, err := os.Create(pesPath)
+	if err != nil {
+		return err
+	}
+	defer pesF.Close()
+	muiF, err := os.Create(muiPath)
+	if err != nil {
+		return err
+	}
+	defer muiF.Close()
+	if err := pgs.WritePESAndMUI(pesF, muiF, s.SUPDisplaySets, s.CurrentPGOptions(s.SUPAutoFixed.Peek())); err != nil {
+		return err
+	}
+
+	s.Notify(fmt.Sprintf("✓ 已导出大金母版至 %s (.sup / .pes / .mui)", outDir))
+	return nil
+}
+
+// RefreshASROptimalProfile recomputes the optimal inference recipe whenever the user changes model or accelerator.
+func (s *Store) RefreshASROptimalProfile() asr.InferenceConfig {
+	cfg := asr.OptimalInferenceConfig(s.ASRModelID.Peek(), asr.AccelDevice(s.ASRDevice.Peek()), 0)
+	s.ASROptimalInfo.Set(cfg.Summary())
+	s.ASRForcedAligner.Set(cfg.UseForcedAligner)
+	s.ASRSingingMode.Set(cfg.EnableSingingMode)
+	return cfg
+}
+
+// RunLocalASR runs VAD + local ASR (with auto-tuned Qwen3-ASR optimal inference config) and fills ASRSegments.
+func (s *Store) RunLocalASR() {
+	if s.ASRRunning.Peek() {
+		return
+	}
+	s.ASRRunning.Set(true)
+	cfg := asr.OptimalInferenceConfig(s.ASRModelID.Peek(), asr.AccelDevice(s.ASRDevice.Peek()), 0)
+	cfg.UseForcedAligner = s.ASRForcedAligner.Peek()
+	cfg.EnableSingingMode = s.ASRSingingMode.Peek()
+	s.ASROptimalInfo.Set(cfg.Summary())
+
+	opt := asr.TranscribeOptions{
+		ModelID:          s.ASRModelID.Peek(),
+		Device:           asr.AccelDevice(s.ASRDevice.Peek()),
+		EnableVAD:        s.ASRVAD.Peek(),
+		EnableDiarize:    s.ASRDiarize.Peek(),
+		WordTimestamps:   s.ASRKaraoke.Peek(),
+		UseForcedAligner: s.ASRForcedAligner.Peek(),
+		SingingMode:      s.ASRSingingMode.Peek(),
+		Prompt:           s.ASRContextPrompt.Peek(),
+		LocalEndpoint:    strings.TrimSpace(s.ASRLocalEndpoint.Peek()),
+		SnapKeyframesMS:  s.Video.Meta().KeyframesMS,
+		TargetStyle:      "ASR_Track",
+		Config:           &cfg,
+	}
+	segs, err := s.ASR.Transcribe(context.Background(), s.Audio.Samples, s.Audio.SampleRate, opt, func(stage string, pct float64) {
+		s.ASRStage.Set(stage)
+		s.ASRProgress.Set(pct)
+	})
+	s.ASRRunning.Set(false)
+	if err != nil {
+		s.Notify("本地 ASR 失败: " + err.Error())
+		return
+	}
+	s.ASRSegments.Set(segs)
+	s.Notify(fmt.Sprintf("✓ 本地 ASR (%s) 完成：检出 %d 条对白，已应用最优推理配置", opt.ModelID, len(segs)))
+}
+
+// CommitASRToDocument appends reviewed ASR segments as a new editable track in the ASS Document.
+func (s *Store) CommitASRToDocument() int {
+	segs := s.ASRSegments.Peek()
+	if len(segs) == 0 {
+		return 0
+	}
+	opt := asr.TranscribeOptions{
+		WordTimestamps:  s.ASRKaraoke.Peek(),
+		SnapKeyframesMS: s.Video.Meta().KeyframesMS,
+		TargetStyle:     "ASR_Track",
+	}
+	newEvents := asr.BuildASSEvents(segs, opt)
+	_ = s.History.Commit(s.Doc, "导入本地 ASR 字幕轨", func(d *ass.Document) error {
+		hasStyle := false
+		for _, st := range d.Styles {
+			if st.Name == "ASR_Track" {
+				hasStyle = true
+				break
+			}
+		}
+		if !hasStyle {
+			asrStyle := ass.DefaultStyle()
+			asrStyle.Name = "ASR_Track"
+			asrStyle.PrimaryColour = "&H00FCE8D6"
+			d.Styles = append(d.Styles, asrStyle)
+		}
+		d.Events = append(d.Events, newEvents...)
+		return nil
+	})
+	s.ASRSegments.Set(nil)
+	s.RefreshDerived()
+	s.ActiveTab.Set(0)
+	s.Notify(fmt.Sprintf("✓ 已写入 %d 条 ASR 字幕至独立轨道 ASR_Track", len(newEvents)))
+	return len(newEvents)
+}
+
+// RunLuaMacro executes the currently selected Lua Automation 4 macro inside an undoable transaction.
+func (s *Store) RunLuaMacro() {
+	var count int
+	_ = s.History.Commit(s.Doc, "执行 Lua Automation 4 宏", func(d *ass.Document) error {
+		count = s.Lua.RunKaraTemplater(d, s.LuaBlurParam.Peek(), "#38BDF8")
+		return nil
+	})
+	s.LuaModalOpen.Set(false)
+	s.RefreshDerived()
+	if s.LuaBDCheck.Peek() {
+		s.RunScenaristCheck(false)
+	}
+	s.Notify(fmt.Sprintf("✓ Lua 宏执行完成：展开生成 %d 行特效并记录至 Undo 栈", count))
+}
+
+func (s *Store) CommandItems() []command.Item {
+	return []command.Item{
+		{ID: "tab:timing", Title: "切换至：1. 打轴工作台 (Timing Studio)", Detail: "视频帧 + 波形/语谱图 + 虚拟化字幕表", Keywords: "timing 轴 波形"},
+		{ID: "tab:typeset", Title: "切换至：2. 排版与原生 FX 工坊", Detail: "四角透视 + 矢量蒙版 + 吸管取色 + 一键特效", Keywords: "typeset fx 特效 排版 吸管"},
+		{ID: "tab:mastering", Title: "切换至：3. 大金 SUP 母版工坊", Detail: "Scenarist BD/UHD 校验 + PES+MUI / SUP 导出", Keywords: "sup pgs 大金 scenarist 过水"},
+		{ID: "tab:asr", Title: "切换至：4. 本地 ASR 转写与 AI 枢纽", Detail: "Qwen3-ASR 最优配方 + 26 工具 MCP Server", Keywords: "asr ai qwen whisper 语音 mcp"},
+		{ID: "file:open_video", Title: "📂 打开本地视频片源…", Detail: "弹出系统文件选择框加载 MKV / MP4 / M2TS 原生硬件解码", Keywords: "open video 打开 视频 片源"},
+		{ID: "file:open_sub", Title: "📄 打开本地字幕文件…", Detail: "弹出系统文件选择框导入 ASS / SRT / VTT / LRC / SUP", Keywords: "open subtitle 打开 字幕 导入"},
+		{ID: "modal:batch_export", Title: "🚀 一键多格式/多分辨率/多样式批量导出 (Ctrl+Shift+E)", Detail: "720p / 1080p / 4K · ASS / SUP / 恒定16:9 SRT · SDR/HDR10 · 简/繁", Keywords: "batch export 批量 导出 720p 1080p 4k srt sup"},
+		{ID: "modal:video_pad", Title: "🎞 视频上下加黑边 (16:9 / 16:10 / 4:3 / 手动微调 · Ctrl+L)", Detail: "为 2.39:1 等窄画面片源补齐上下黑边，让字幕稳落黑边区", Keywords: "letterbox pad black bar 黑边 16:9 16:10 比例 窄视频"},
+		{ID: "pgs:export_sup", Title: "💿 直接导出 Blu-ray .sup 字幕… (Ctrl+Shift+S)", Detail: "弹出保存对话框 · 内置 TrueType 渲染 + 大金过水自动校验", Keywords: "sup pgs 导出 蓝光 图形字幕"},
+		{ID: "zh:s2t", Title: "🈶 简体 → 繁体中文转换", Detail: "内置两岸词表转换 · 自动保护所有 ASS {...} 特效标签", Keywords: "s2t 简体 繁体 转换 繁化"},
+		{ID: "zh:t2s", Title: "🈶 繁体 → 简体中文转换", Detail: "内置两岸词表转换 · 自动保护所有 ASS {...} 特效标签", Keywords: "t2s 繁体 简体 转换 简化"},
+		{ID: "fx:collect_fonts", Title: "📦 收集并打包工程字体 (Font Collector)", Detail: "导出真实 TTF/OTF/TTC 字体包与 fonts_manifest.txt 至 exports/fonts_pack", Keywords: "font collector 字体 打包 收集"},
+		{ID: "modal:bilingual", Title: "🌐 中英/双语自动识别、自动对齐与合并", Detail: "导入/粘贴第二语种或自动合并当前工程 · 自动补偿漂移 · 1:N 匹配", Keywords: "bilingual merge align 双语 合并 对齐 中英 中日"},
+		{ID: "modal:polish", Title: "✍️ 智能断句、中文对话去标点与字幕圈实用小工具", Detail: "逗号句号改空格 · 盘古之白 · 去除 SDH · 双人破折号 · 智能语义折行/拆条", Keywords: "polish punct break 断句 标点 空格 sdh 盘古"},
+		{ID: "polish:punct_space", Title: "🧹 一键中文对白去标点改空格", Detail: "行中逗号/句号改空格、去行尾句号，自动保护时间/小数与问号叹号", Keywords: "punct space 标点 空格 逗号 句号"},
+		{ID: "polish:autobreak", Title: "📐 一键智能语义自动断句 (\\N)", Detail: "按中文 16 字 / 英文 42 字符智能平衡断行，不劈裂英文词", Keywords: "break wrap 断句 断行 折行"},
+		{ID: "tpl:capture", Title: "⭐ 将当前选中多语种行保存为自定义模板", Detail: "自动识别中文/外语并保存标签与多语种预览文本", Keywords: "custom template 自定义 模板 语种"},
+		{ID: "tpl:add_lang_preview", Title: "🏷 将当前选中不同语种添加为自定义预览文本", Detail: "免应用预览区立刻改用你选中的真实多语种台词", Keywords: "custom text preview 预览 文本 语种"},
+		{ID: "range:hdr10", Title: "🌙 一键制作 HDR10 字幕 (203nit 压暗护眼 · BT.2020)", Detail: "所有样式与行内色标无损校准至 72% 亮度并同步 TV.2020", Keywords: "hdr hdr10 pq bt2020 压暗"},
+		{ID: "range:sdr", Title: "☀️ 一键提亮还原 SDR 字幕 (100% 纯白 · BT.709)", Detail: "适配 HDR 字幕提亮回 SDR 纯白微描边与亮土黄外语", Keywords: "sdr bt709 提亮 还原"},
+		{ID: "range:dual", Title: "📦 一键导出 HDR + SDR 双版本 ASS 字幕", Detail: "同时生成 _SDR_BT709.ass 与 _HDR_BT2020.ass 至 exports/", Keywords: "dual 双版 hdr sdr export 导出"},
+		{ID: "preset:zh_en", Title: "🎨 套用「上中下英」双语样式预设", Detail: "主中文纯白微描边居上 · 英文亮土黄 #F2C96B 居下 · 含花字/歌词/卡拉OK样式", Keywords: "上中下英 双语 preset 样式"},
+		{ID: "preset:zh_ja", Title: "🎨 套用「上中下日」双语样式预设", Detail: "主中文纯白微描边居上 · 日文亮土黄 #F2C96B 居下 · 适配番剧日影", Keywords: "上中下日 双语 preset 样式"},
+		{ID: "preset:en_zh", Title: "🎨 套用「上英下中」双语样式预设", Detail: "英文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上英下中 双语 preset"},
+		{ID: "preset:ja_zh", Title: "🎨 套用「上日下中」双语样式预设", Detail: "日文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上日下中 双语 preset"},
+		{ID: "fansub:autofix", Title: "🩺 字幕圈规范一键体检修复", Detail: "修复 ScaledBorderAndShadow / YCbCr / \\fad 超时 / 软换行 / 括号异常", Keywords: "lint fix 规范 修复 体检"},
+		{ID: "mod:transpile", Title: "🔄 将 VSFilterMod 扩展标签转译为标准 libass 兼容", Detail: "展开 \\fsc→\\fscx\\fscy · 转换 \\1vc/\\moves4 以兼容 mpv/VLC", Keywords: "vsfiltermod mod libass 转译 兼容"},
+		{ID: "modal:io", Title: "字幕导入 / 导出与格式互转 (ASS ↔ SRT / VTT / LRC / TXT)", Detail: "自动识别 UTF-8/UTF-16 编码 · 支持粘贴转换与双语合并", Keywords: "import export convert ass srt vtt lrc 导入 导出 互转 转换"},
+		{ID: "edit:sort", Title: "按时间顺序重排全部字幕行", Detail: "按开始时间升序排列，避免播放器乱序闪烁", Keywords: "sort order 排序 时间"},
+		{ID: "modal:layout", Title: "界面布局定制 (切换预设 / 互换左右上下 / 隐藏面板)", Detail: "支持鼠标自由拖拽分隔线，自动保存个人布局习惯", Keywords: "layout 布局 拖拽 面板 习惯"},
+		{ID: "modal:shift", Title: "⏱ 批量偏移时间轴 (Shift Times · Ctrl+I)", Detail: "按毫秒或帧数偏移 · 仅起点/终点/全部 · 选中行之后", Keywords: "shift 偏移 时间 帧"},
+		{ID: "modal:tpp", Title: "⚡ Aegisub 时间轴后处理 (TPP: 前导/后延/桥接/关键帧)", Detail: "经典字幕组四步打轴收尾管线", Keywords: "tpp post processor 后处理 前导 关键帧"},
+		{ID: "modal:select", Title: "🎯 按条件批量选行 (Select Lines: 正则/时长/CPS)", Detail: "快速筛选闪现行、超速 CPS 行、指定样式或注释行", Keywords: "select 选行 筛选 正则 cps"},
+		{ID: "modal:trans", Title: "🌐 打开翻译助手 (Translation Assistant)", Detail: "逐行原文对照 · 保留特效标签 · 自动跳下一行", Keywords: "translate 翻译 助手 双语"},
+		{ID: "edit:join", Title: "🔗 合并当前多选字幕行 (Join Concatenate)", Detail: "用 \\N 合并所选多行并取起止并集", Keywords: "join merge 合并"},
+		{ID: "modal:style", Title: "打开 ASS 样式管理器 (Style Manager)", Detail: "字号/描边/阴影/BorderStyle=4/九宫格对齐", Keywords: "style 样式 字体 颜色"},
+		{ID: "modal:find", Title: "打开正则查找与作用域替换 (Ctrl+F)", Detail: "仅正文(保护标签) / 仅标签 / 全部", Keywords: "find replace 查找 替换 正则"},
+		{ID: "modal:script", Title: "脚本属性 (PlayRes/LayoutRes/色彩矩阵) & 两点线性对轴", Detail: "同步片源分辨率/矩阵 + PAL 比例拉伸对轴", Keywords: "script playres layoutres matrix retime 同步 属性 对轴"},
+		{ID: "modal:help", Title: "快捷键与鼠标手势速查表 (F1)", Detail: "Space 播放 · Ctrl+Enter 下一行 · Ctrl+[/] 设起止点", Keywords: "help shortcut 快捷键 帮助"},
+		{ID: "edit:split", Title: "✂ 按当前播放指针切分字幕行 (Ctrl+B)", Detail: "将当前行拆分为前后两行", Keywords: "split 切分 拆分"},
+		{ID: "edit:dup", Title: "📋 复制当前字幕行 (Ctrl+D)", Detail: "在下方克隆一行", Keywords: "duplicate 复制 克隆"},
+		{ID: "edit:comment", Title: "💬 切换所选行注释/对白状态 (Ctrl+/)", Detail: "Dialogue <-> Comment", Keywords: "comment 注释"},
+		{ID: "edit:fold", Title: "📁 折叠当前多选字幕行 (Line Folding)", Detail: "将多选行折叠为可展开分组", Keywords: "fold 折叠 分组"},
+		{ID: "edit:unfold", Title: "📂 展开全部已折叠字幕行", Detail: "显示全部行", Keywords: "unfold 展开"},
+		{ID: "edit:clean_ai", Title: "🧹 一键清理 0ms 幽灵行与 AI 碎轴", Detail: "移除 0ms 空行 · 合并微碎片 · 延长闪现行", Keywords: "clean ghost ai 清理 碎轴 幽灵"},
+		{ID: "video:sync", Title: "🔄 一键同步脚本分辨率与色彩矩阵至片源", Detail: "PlayRes / LayoutRes / YCbCr Matrix", Keywords: "sync 同步 分辨率 色彩"},
+		{ID: "video:snap_png", Title: "🖼 导出当前帧透明背景字幕 PNG (Aegisub 3.5)", Detail: "32-bit RGBA 透明字幕图写入 ./exports/", Keywords: "png snapshot 截图 透明"},
+		{ID: "pgs:autofix", Title: "⚡ 大金一键智能过水降级 (Auto-Fix)", Detail: "调色板动画 + 双窗优化 + 局部降帧", Keywords: "autofix 过水 降级"},
+		{ID: "pgs:export", Title: "📦 导出大金母版 (.pes + .mui + .sup)", Detail: "写入 ./exports/ 目录", Keywords: "export 导出 pes mui sup"},
+		{ID: "fx:sushi", Title: "🎧 运行 Sushi 声纹自动对轴 (TV → BD)", Detail: "音频互相关自动对齐字幕", Keywords: "sushi 声纹 对轴"},
+		{ID: "fx:fonts", Title: "🔤 运行 SFNT 字体缺字诊断 (assfonts)", Detail: "扫描全部样式与 \\fn 标签所需字形与豆腐块", Keywords: "font 字体 缺字"},
+		{ID: "fx:cleanup", Title: "🧹 一键清理冗余 ASS 标签 (ScriptCleanup)", Detail: "合并重复覆盖标签与空行", Keywords: "cleanup 清理"},
+		{ID: "lua:open", Title: "🧩 打开 Lua Automation 4 脚本引擎", Detail: "LuaJIT 2.1 + karaskel/Yutils + 安全沙箱", Keywords: "lua 脚本 宏"},
+		{ID: "edit:undo", Title: "↩ 撤销上一步操作 (Ctrl+Z)", Detail: "事务级回滚", Keywords: "undo 撤销"},
+		{ID: "edit:redo", Title: "↪ 重做操作 (Ctrl+Shift+Z)", Detail: "事务级重做", Keywords: "redo 重做"},
+	}
+}
+
+func (s *Store) ExecuteCommand(id string) {
+	switch id {
+	case "tab:timing":
+		s.ActiveTab.Set(0)
+	case "tab:typeset":
+		s.ActiveTab.Set(1)
+	case "tab:mastering":
+		s.ActiveTab.Set(2)
+	case "tab:asr":
+		s.ActiveTab.Set(3)
+	case "file:open_video":
+		s.BrowseOpenVideo()
+	case "file:open_sub":
+		s.BrowseOpenSubtitle()
+	case "modal:batch_export":
+		s.OpenBatchExportModal()
+	case "modal:video_pad":
+		s.PadModalOpen.Set(true)
+	case "pgs:export_sup":
+		s.BrowseExportSUP(false)
+	case "zh:s2t":
+		s.ConvertZHScript(true)
+	case "zh:t2s":
+		s.ConvertZHScript(false)
+	case "fx:collect_fonts":
+		_, _ = s.ExportCollectedFonts("exports/fonts_pack", false)
+	case "modal:bilingual":
+		s.BilingualModalOpen.Set(true)
+	case "modal:polish":
+		s.PolishModalOpen.Set(true)
+	case "polish:punct_space":
+		s.QuickDialoguePunctToSpace()
+	case "polish:autobreak":
+		s.QuickAutoBreakLines()
+	case "tpl:capture":
+		_, _ = s.CaptureSelectionAsCustomTemplate()
+	case "tpl:add_lang_preview":
+		s.AddSelectedLanguagesToCustomPreviewText()
+	case "range:hdr10":
+		s.ApplySubtitleRange(ass.RangeHDR10, s.SUPHDRScale.Peek())
+	case "range:sdr":
+		s.ApplySubtitleRange(ass.RangeSDR, 100)
+	case "range:dual":
+		if _, _, err := s.ExportDualHDRSDR("exports"); err != nil {
+			s.Notify("双版导出失败: " + err.Error())
+		}
+	case "preset:zh_en":
+		s.ApplyBilingualStylePreset(ass.PresetZHTopENBot)
+	case "preset:zh_ja":
+		s.ApplyBilingualStylePreset(ass.PresetZHTopJABot)
+	case "preset:en_zh":
+		s.ApplyBilingualStylePreset(ass.PresetENTopZHBot)
+	case "preset:ja_zh":
+		s.ApplyBilingualStylePreset(ass.PresetJATopZHBot)
+	case "fansub:autofix":
+		s.RunFansubAutoFix()
+	case "mod:transpile":
+		s.TranspileModForLibass()
+	case "modal:io":
+		s.OpenImportConvertModal()
+	case "edit:sort":
+		s.SortAllEventsChronologically()
+	case "modal:layout":
+		s.Layout.ModalOpen.Set(true)
+	case "modal:shift":
+		s.ShiftModalOpen.Set(true)
+	case "modal:tpp":
+		s.TPPModalOpen.Set(true)
+	case "modal:select":
+		s.SelectModalOpen.Set(true)
+	case "modal:trans":
+		s.OpenTranslationAssistant()
+	case "edit:join":
+		s.JoinSelectedLines(false)
+	case "modal:style":
+		s.LoadStyleToEditor(s.StyleSelectedName.Peek())
+		s.StyleModalOpen.Set(true)
+	case "modal:find":
+		s.FindModalOpen.Set(true)
+	case "modal:script":
+		s.LoadScriptPropertiesToEditor()
+		s.ScriptModalOpen.Set(true)
+	case "modal:help":
+		s.HelpModalOpen.Set(true)
+	case "edit:split":
+		s.SplitActiveAtPlayhead()
+	case "edit:dup":
+		s.DuplicateActiveEvent()
+	case "edit:comment":
+		s.ToggleCommentSelected()
+	case "edit:fold":
+		s.FoldSelectedLines("")
+	case "edit:unfold":
+		s.UnfoldAll()
+	case "edit:clean_ai":
+		s.CleanAITimings()
+	case "video:sync":
+		s.SyncScriptHeadersWithVideo()
+	case "video:snap_png":
+		_, _ = s.ExportTransparentSubPNG("exports")
+	case "pgs:autofix":
+		s.ActiveTab.Set(2)
+		s.RunScenaristCheck(true)
+	case "pgs:export":
+		if err := s.ExportScenaristBundle("exports"); err != nil {
+			s.Notify("导出失败: " + err.Error())
+		}
+	case "fx:sushi":
+		s.ApplyNativeFX("sushi")
+	case "fx:fonts":
+		s.ApplyNativeFX("fonts")
+	case "fx:cleanup":
+		s.ApplyNativeFX("cleanup")
+	case "lua:open":
+		s.LuaModalOpen.Set(true)
+	case "edit:undo":
+		s.Undo()
+	case "edit:redo":
+		s.Redo()
+	}
+}
+
+func qcStatusLabel(code string) string {
+	switch code {
+	case "QC_LINE_TOO_LONG":
+		return "单行过长"
+	case "QC_HIGH_CPS":
+		return "语速偏快"
+	case "QC_TOO_SHORT_BD":
+		return "时长过短"
+	case "QC_STYLE_OVERLAP":
+		return "时间重叠"
+	case "QC_UNBALANCED_BRACE":
+		return "括号异常"
+	case "QC_ZERO_DURATION":
+		return "零时长"
+	default:
+		if code == "" {
+			return "警告"
+		}
+		return code
+	}
+}
+
