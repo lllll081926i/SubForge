@@ -80,7 +80,7 @@ func layoutConfigDialog(store *app.Store) {
 			mui.Button("↺ 重置默认布局").Style(StyleWarnBtn).OnClick(func() {
 				store.ResetLayout()
 			})
-			mui.Button("💾 保存个人布局习惯").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("保存个人布局习惯").Style(StyleAccentBtn).OnClick(func() {
 				_ = store.Layout.Save()
 				store.Notify("✓ 已保存个人工作区布局至 .subforge_layout.json")
 				store.Layout.ModalOpen.Set(false)
@@ -190,7 +190,7 @@ func tppDialog(store *app.Store) {
 
 		DialogFooter(s.End, func() {
 			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() { store.TPPModalOpen.Set(false) })
-			mui.Button("⚡ 执行时间轴后处理").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("执行时间轴后处理").Style(StyleAccentBtn).OnClick(func() {
 				store.RunTimingPostProcessor()
 				store.TPPModalOpen.Set(false)
 			})
@@ -246,7 +246,7 @@ func selectLinesDialog(store *app.Store) {
 
 		DialogFooter(s.End, func() {
 			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() { store.SelectModalOpen.Set(false) })
-			mui.Button("🎯 立即筛选选中").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("立即筛选选中").Style(StyleAccentBtn).OnClick(func() {
 				_, _ = store.RunSelectLines()
 				store.SelectModalOpen.Set(false)
 			})

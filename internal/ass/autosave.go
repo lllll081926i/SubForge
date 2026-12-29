@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // FindReplaceScope controls which part of an ASS line FindReplace targets.
@@ -135,7 +136,7 @@ func (a *AutosaveManager) SaveSnapshot(doc *Document, projectName string) (strin
 		return "", err
 	}
 	safeName := strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' {
 			return r
 		}
 		return '_'
@@ -143,7 +144,7 @@ func (a *AutosaveManager) SaveSnapshot(doc *Document, projectName string) (strin
 	if safeName == "" {
 		safeName = "untitled"
 	}
-	name := fmt.Sprintf("%s_%s.autosave.ass", safeName, time.Now().Format("20060102_150405.000"))
+	name := fmt.Sprintf("%s_%s.autosave.ass", time.Now().UTC().Format("20060102_150405.000000000"), safeName)
 	dst := filepath.Join(a.Dir, name)
 	tmp := dst + ".tmp"
 	f, err := os.Create(tmp)
@@ -163,7 +164,7 @@ func (a *AutosaveManager) SaveSnapshot(doc *Document, projectName string) (strin
 		_ = os.Remove(tmp)
 		return "", err
 	}
-	a.pruneOld()
+	a.pruneOld(safeName)
 	return dst, nil
 }
 
@@ -194,12 +195,28 @@ func (a *AutosaveManager) listSnapshots() []string {
 			out = append(out, filepath.Join(a.Dir, e.Name()))
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool {
+		a, ea := os.Stat(out[i])
+		b, eb := os.Stat(out[j])
+		if ea != nil || eb != nil || a.ModTime().Equal(b.ModTime()) {
+			return out[i] < out[j]
+		}
+		return a.ModTime().Before(b.ModTime())
+	})
 	return out
 }
 
-func (a *AutosaveManager) pruneOld() {
-	files := a.listSnapshots()
+func (a *AutosaveManager) pruneOld(name string) {
+	var files []string
+	for _, p := range a.listSnapshots() {
+		_, tail, ok := strings.Cut(filepath.Base(p), "_")
+		if ok && strings.HasSuffix(tail, "_"+name+".autosave.ass") {
+			_, key, _ := strings.Cut(tail, "_")
+			if key == name+".autosave.ass" {
+				files = append(files, p)
+			}
+		}
+	}
 	for len(files) > a.MaxBackups {
 		_ = os.Remove(files[0])
 		files = files[1:]

@@ -377,7 +377,21 @@ func mergeAlignedEventLists(baseDoc *Document, primary, secondary []*Event, pLan
 	cOchre := FormatASSColor(clampByteF(242*effScale), clampByteF(201*effScale), clampByteF(107*effScale))
 	zhOnTop := preset != PresetENTopZHBot && preset != PresetJATopZHBot
 
-	var nextID uint64 = 1
+	used := map[uint64]bool{}
+	if baseDoc != nil {
+		for _, ev := range baseDoc.Events {
+			used[ev.ID] = true
+		}
+	}
+	allocate := func() uint64 {
+		for {
+			id := NewEventID()
+			if !used[id] {
+				used[id] = true
+				return id
+			}
+		}
+	}
 	rep := BilingualMergeReport{
 		PrimaryLang:      pLang,
 		SecondaryLang:    sLang,
@@ -407,15 +421,15 @@ func mergeAlignedEventLists(baseDoc *Document, primary, secondary []*Event, pLan
 					combined = fmt.Sprintf(`{\fs36\1c%s\bord1.4\shad0.6}%s\N{\fs52\1c%s\bord1.6\shad0.7}%s`, cOchre, secJoined, cWhite, zhPlain)
 				}
 				ev := pev.Clone()
-				ev.ID = nextID
-				nextID++
+				ev.ID = allocate()
+
 				ev.Style = "Default"
 				ev.RawText = combined
 				outDoc.Events = append(outDoc.Events, ev)
 			} else {
 				zhEv := pev.Clone()
-				zhEv.ID = nextID
-				nextID++
+				zhEv.ID = allocate()
+
 				zhEv.Layer = max(1, zhEv.Layer)
 				zhEv.Style = "Default"
 
@@ -424,7 +438,7 @@ func mergeAlignedEventLists(baseDoc *Document, primary, secondary []*Event, pLan
 					secStart, secEnd = zhEv.StartMS, zhEv.EndMS
 				}
 				secEv := &Event{
-					ID:      nextID,
+					ID:      allocate(),
 					Layer:   0,
 					StartMS: secStart,
 					EndMS:   secEnd,
@@ -432,14 +446,14 @@ func mergeAlignedEventLists(baseDoc *Document, primary, secondary []*Event, pLan
 					Actor:   zhEv.Actor,
 					RawText: secJoined,
 				}
-				nextID++
+
 				outDoc.Events = append(outDoc.Events, zhEv, secEv)
 			}
 		} else {
 			rep.UnmatchedPrimary++
 			ev := pev.Clone()
-			ev.ID = nextID
-			nextID++
+			ev.ID = allocate()
+
 			ev.Style = "Default"
 			outDoc.Events = append(outDoc.Events, ev)
 		}
@@ -452,8 +466,8 @@ func mergeAlignedEventLists(baseDoc *Document, primary, secondary []*Event, pLan
 			}
 			rep.UnmatchedSecond++
 			ev := sev.Clone()
-			ev.ID = nextID
-			nextID++
+			ev.ID = allocate()
+
 			ev.Style = secStyleName
 			outDoc.Events = append(outDoc.Events, ev)
 		}

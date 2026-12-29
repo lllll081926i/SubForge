@@ -2,16 +2,16 @@
 package media
 
 import (
+	"strings"
 	"sync"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 
 	"github.com/subforge/subforge/internal/ass"
 )
 
-// CSRI pixel format constant matching csri.h: CSRI_F_RGBA = 0
-const csriFormatRGBA = 0
+// VSFilterMod r5.2.6 的 CSRI 仅接受 BGR、BGRX 及 YUV。
+const csriBGRX = 0x102
 
 type csriFmt struct {
 	Pixfmt uint32
@@ -22,7 +22,7 @@ type csriFmt struct {
 type csriFrame struct {
 	Pixfmt  uint32
 	Planes  [4]*byte
-	Strides [4]int32
+	Strides [4]int
 }
 
 // CSRIRenderer dynamically binds an external Windows CSRI plugin (e.g. csri/VSFilterMod.dll)
@@ -122,7 +122,7 @@ func (c *CSRIRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heig
 			c.fnClose(c.inst)
 			c.inst = 0
 		}
-		raw := []byte(doc.String())
+		raw := []byte("\xef\xbb\xbf" + strings.TrimPrefix(doc.String(), "\xef\xbb\xbf"))
 		if len(raw) == 0 {
 			return nil, false
 		}
@@ -130,7 +130,7 @@ func (c *CSRIRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heig
 		if c.inst == 0 {
 			return nil, false
 		}
-		fmtReq := csriFmt{Pixfmt: csriFormatRGBA, Width: uint32(width), Height: uint32(height)}
+		fmtReq := csriFmt{Pixfmt: csriBGRX, Width: uint32(width), Height: uint32(height)}
 		if c.fnRequestFmt(c.inst, &fmtReq) != 0 {
 			c.fnClose(c.inst)
 			c.inst = 0
@@ -141,12 +141,29 @@ func (c *CSRIRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heig
 		c.cachedH = height
 	}
 
-	canvas := make([]byte, width*height*4)
-	var frame csriFrame
-	frame.Pixfmt = csriFormatRGBA
-	frame.Planes[0] = (*byte)(unsafe.Pointer(&canvas[0]))
-	frame.Strides[0] = int32(width * 4)
-	c.fnRender(c.inst, &frame, float64(ms)/1000.0)
+	// 两次在黑白背景上合成，从色差还原独立透明通道。
+	draw := func(bg byte) []byte {
+		buf := make([]byte, width*height*4)
+		if bg != 0 {
+			for i := range buf {
+				buf[i] = bg
+			}
+		}
+		frame := csriFrame{Pixfmt: csriBGRX}
+		frame.Planes[0] = &buf[0]
+		frame.Strides[0] = width * 4
+		c.fnRender(c.inst, &frame, float64(ms)/1000)
+		return buf
+	}
+	canvas, white := draw(0), draw(255)
+	for i := 0; i < len(canvas); i += 4 {
+		a := 255 - max(0, int(white[i+1])-int(canvas[i+1]))
+		if a == 0 {
+			continue
+		}
+		straight := func(v byte) byte { return byte(min(255, (int(v)*255+a/2)/a)) }
+		canvas[i], canvas[i+1], canvas[i+2], canvas[i+3] = straight(canvas[i+2]), straight(canvas[i+1]), straight(canvas[i]), byte(a)
+	}
 	return canvas, true
 }
 

@@ -139,21 +139,16 @@ func transcribeViaLocalHTTP(ctx context.Context, endpoint string, pcm []float32,
 	var out []TranscriptSegment
 	for _, sg := range parsed.Segments {
 		seg := TranscriptSegment{
-			StartMS:    int64(math.Round(sg.Start * 1000)),
-			EndMS:      int64(math.Round(sg.End * 1000)),
-			Text:       strings.TrimSpace(sg.Text),
-			Confidence: 0.95,
+			StartMS: int64(math.Round(sg.Start * 1000)),
+			EndMS:   int64(math.Round(sg.End * 1000)),
+			Text:    strings.TrimSpace(sg.Text),
 		}
 		for _, w := range sg.Words {
-			prob := w.Prob
-			if prob <= 0 {
-				prob = 0.95
-			}
 			seg.Words = append(seg.Words, WordStamp{
 				Word:       w.Word,
 				StartMS:    int64(math.Round(w.Start * 1000)),
 				EndMS:      int64(math.Round(w.End * 1000)),
-				Confidence: prob,
+				Confidence: w.Prob,
 			})
 		}
 		out = append(out, seg)
@@ -161,17 +156,16 @@ func transcribeViaLocalHTTP(ctx context.Context, endpoint string, pcm []float32,
 	if len(out) == 0 && strings.TrimSpace(parsed.Text) != "" {
 		durMS := int64(len(pcm)) * 1000 / int64(max(1, sampleRate))
 		seg := TranscriptSegment{
-			StartMS:    0,
-			EndMS:      durMS,
-			Text:       strings.TrimSpace(parsed.Text),
-			Confidence: 0.94,
+			StartMS: 0,
+			EndMS:   durMS,
+			Text:    strings.TrimSpace(parsed.Text),
 		}
 		for _, w := range parsed.Words {
 			seg.Words = append(seg.Words, WordStamp{
 				Word:       w.Word,
 				StartMS:    int64(math.Round(w.Start * 1000)),
 				EndMS:      int64(math.Round(w.End * 1000)),
-				Confidence: maxFloat32(0.92, w.Prob),
+				Confidence: w.Prob,
 			})
 		}
 		out = append(out, seg)
@@ -332,11 +326,4 @@ func alignWordsByEnergyEnvelope(text string, startMS, endMS int64, pcm []float32
 	}
 	out[len(out)-1].EndMS = endMS
 	return out
-}
-
-func maxFloat32(a, b float32) float32 {
-	if a > b {
-		return a
-	}
-	return b
 }

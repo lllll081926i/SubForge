@@ -2,6 +2,7 @@
 package media
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
@@ -26,6 +28,8 @@ import (
 // Used both for zero-DLL fallback preview/PGS-SUP mastering and for native VSFilterMod rendering.
 type GlyphRasterizer struct {
 	mu          sync.Mutex
+	docFonts    map[string]*sfnt.Font
+	fontSource  *ass.EmbeddedFont
 	memFonts    map[string]*sfnt.Font
 	diskFonts   map[string]*sfnt.Font
 	defaultCJK  *sfnt.Font
@@ -143,6 +147,9 @@ func (g *GlyphRasterizer) ensureDiskFontsLocked() {
 func (g *GlyphRasterizer) resolveFontLocked(fontName string, preferCJK bool) *sfnt.Font {
 	g.ensureDiskFontsLocked()
 	key := strings.ToLower(strings.TrimSpace(fontName))
+	if f := g.docFonts[key]; f != nil {
+		return f
+	}
 	if f := g.memFonts[key]; f != nil {
 		return f
 	}
@@ -165,6 +172,34 @@ func (g *GlyphRasterizer) resolveFontLocked(fontName string, preferCJK bool) *sf
 		return g.defaultLat
 	}
 	return g.defaultCJK
+}
+
+// 整行使用同一字体，保证测量宽度、卡拉 OK 进度和字形一致。
+func (g *GlyphRasterizer) fontForTextLocked(name, text string) (*sfnt.Font, string) {
+	nonASCII := strings.IndexFunc(text, func(r rune) bool { return r > 127 }) >= 0
+	f := g.resolveFontLocked(name, nonASCII)
+	if f == nil {
+		return nil, "没有可用字体"
+	}
+	missing := func(face *sfnt.Font) rune {
+		var buf sfnt.Buffer
+		for _, r := range text {
+			if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) {
+				continue
+			}
+			if index, err := face.GlyphIndex(&buf, r); err != nil || index == 0 {
+				return r
+			}
+		}
+		return 0
+	}
+	if r := missing(f); r != 0 {
+		if g.defaultCJK != nil && f != g.defaultCJK && missing(g.defaultCJK) == 0 {
+			return g.defaultCJK, fmt.Sprintf("%s 缺少 %U，整行已切换备用字体", name, r)
+		}
+		return f, fmt.Sprintf("当前字体缺少 %U，字幕可能显示为方框", r)
+	}
+	return f, ""
 }
 
 func (g *GlyphRasterizer) getFaceLocked(f *sfnt.Font, sizePx float64) font.Face {
@@ -207,7 +242,7 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 	if g == nil || doc == nil || ev == nil || ev.IsComment {
 		return false
 	}
-	clean := strings.TrimSpace(ass.StripTags(ev.RawText))
+	clean := ass.StripTags(ev.RawText)
 	if clean == "" {
 		return false
 	}
@@ -215,6 +250,7 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	g.syncDocumentFonts(doc)
 	st := doc.FindStyle(ev.Style)
 	mod := ass.ParseVSFilterModTags(ev.RawText)
 
@@ -254,11 +290,15 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 	hasMove := false
 	var mvX1, mvY1, mvX2, mvY2 float64
 	var mvT1, mvT2 int64
-	hasKaraoke := false
+	var spans []glyphSpan
+	var start, duration int64
+	start = ev.StartMS
+	var sweep bool
 
 	tokens := ass.ParseTokens(ev.RawText)
 	for _, tok := range tokens {
 		if !tok.IsBlock {
+			spans = append(spans, glyphSpan{ass.StripTags(tok.Text), [4]byte{cr, cg, cb, ca}, [4]byte{sr, sg, sb, sa}, start, duration, sweep})
 			continue
 		}
 		for _, t := range tok.Tags {
@@ -321,7 +361,10 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 					hasMove = true
 				}
 			case "k", "kf", "K", "ko":
-				hasKaraoke = true
+				start += duration
+				cs, _ := strconv.ParseInt(t.Args, 10, 64)
+				duration = max(0, cs*10)
+				sweep = t.Name == "kf" || t.Name == "K"
 			}
 		}
 	}
@@ -348,15 +391,7 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 		return true
 	}
 
-	// Choose best TrueType font (CJK-capable if line has any non-ASCII rune)
-	hasNonASCII := false
-	for _, r := range clean {
-		if r > 127 {
-			hasNonASCII = true
-			break
-		}
-	}
-	sf := g.resolveFontLocked(fontName, hasNonASCII)
+	sf, _ := g.fontForTextLocked(fontName, clean)
 	if sf == nil {
 		return false
 	}
@@ -508,12 +543,6 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 		dstY0 = int(math.Round(anchorY)) - maskH + pad
 	}
 
-	// Karaoke sweep progress (0..1 across width when \k/\kf/\ko present)
-	karaFrac := 1.0
-	if hasKaraoke && ev.DurationMS() > 0 {
-		karaFrac = math.Max(0, math.Min(1, float64(ms-ev.StartMS)/float64(ev.DurationMS())))
-	}
-
 	// 1. Composite Drop Shadow (shifted by +shadPx, +shadPx)
 	if shadPx > 0 && sha > 0 {
 		src := outlineMask
@@ -532,9 +561,8 @@ func (g *GlyphRasterizer) RenderEventIntoCanvas(canvas []byte, width, height int
 
 	// 3. Composite Glyph Fill (supports VSFilterMod \1vc 4-corner gradient, \1va alpha gradient & Karaoke sweep!)
 	if ca > 0 {
-		if hasKaraoke {
-			compositeKaraokeFill(canvas, width, height, glyphMask.Pix, maskW, maskH, dstX0, dstY0,
-				cr, cg, cb, ca, sr, sg, sb, sa, karaFrac, alphaMul)
+		if duration > 0 || len(spans) > 1 && !mod.HasPrimaryVC {
+			compositeSpans(canvas, width, height, glyphMask.Pix, maskW, maskH, dstX0, dstY0, alphaMul, spans, ms, face, pad, align, lineH, lineWidths)
 		} else {
 			compositeMaskStyled(canvas, width, height, glyphMask.Pix, maskW, maskH, dstX0, dstY0,
 				cr, cg, cb, ca, alphaMul, mod.HasPrimaryVC, mod.PrimaryVC, mod.HasPrimaryVA, mod.PrimaryVA, mod.HasDistort, mod.Distort, mod.HasRnd)
@@ -702,31 +730,117 @@ func compositeMaskStyled(canvas []byte, cw, ch int, mask []uint8, mw, mh, dstX, 
 	}
 }
 
-func compositeKaraokeFill(canvas []byte, cw, ch int, mask []uint8, mw, mh, dstX, dstY int,
-	cr, cg, cb, ca, sr, sg, sb, sa uint8, karaFrac, alphaMul float64,
-) {
-	splitX := int(math.Round(float64(mw) * karaFrac))
+type glyphSpan struct {
+	text               string
+	primary, secondary [4]byte
+	start, duration    int64
+	sweep              bool
+}
+
+// 根据同一字体的实际字宽定位颜色边界。每个音节拥有独立起点和时长。
+func compositeSpans(canvas []byte, cw, ch int, mask []byte, mw, mh, dx, dy int, alpha float64, spans []glyphSpan, ms int64, face font.Face, pad, align, lineH int, widths []int) {
+	colors := make([][4]byte, mw*len(widths))
+	line := 0
+	offset := func() int {
+		switch align {
+		case 2, 5, 8:
+			return max(0, (mw-widths[line])/2)
+		case 3, 6, 9:
+			return max(0, mw-pad-widths[line])
+		}
+		return pad
+	}
+	x := fixed.I(offset())
+	for _, run := range spans {
+		for i, text := range strings.Split(run.text, "\n") {
+			if i > 0 {
+				line++
+				if line >= len(widths) {
+					return
+				}
+				x = fixed.I(offset())
+			}
+			end := x + font.MeasureString(face, text)
+			split := end.Round()
+			if run.duration > 0 {
+				if ms < run.start {
+					split = x.Round()
+				} else if run.sweep && ms < run.start+run.duration {
+					split = x.Round() + int(int64((end-x).Round())*(ms-run.start)/run.duration)
+				}
+			}
+			for j := max(0, x.Round()); j < min(mw, end.Round()); j++ {
+				c := run.primary
+				if j >= split {
+					c = run.secondary
+				}
+				colors[line*mw+j] = c
+			}
+			x = end
+		}
+	}
 	for y := 0; y < mh; y++ {
-		py := dstY + y
-		if py < 0 || py >= ch {
+		if y+dy < 0 || y+dy >= ch {
 			continue
 		}
-		mRow := y * mw
+		row := min(len(widths)-1, max(0, (y-pad)/lineH))
 		for x := 0; x < mw; x++ {
-			cov := uint32(mask[mRow+x])
-			if cov == 0 {
+			cov := mask[y*mw+x]
+			if cov == 0 || x+dx < 0 || x+dx >= cw {
 				continue
 			}
-			px := dstX + x
-			if px < 0 || px >= cw {
-				continue
+			c := colors[row*mw+x]
+			blendPixelStraight(canvas, ((y+dy)*cw+x+dx)*4, c[0], c[1], c[2], byte(math.Round(float64(cov)*float64(c[3])*alpha/255)))
+		}
+	}
+}
+
+// ASS 字体每个字符携带六位数据，字符值偏移 33。
+func decodeFont(lines []string) []byte {
+	var data []byte
+	var acc uint32
+	var bits uint
+	for _, ln := range lines {
+		for _, v := range []byte(ln) {
+			if v < 33 || v > 96 {
+				return nil
 			}
-			r8, g8, b8, a8 := sr, sg, sb, sa
-			if x <= splitX {
-				r8, g8, b8, a8 = cr, cg, cb, ca
+			acc = acc<<6 | uint32(v-33)
+			bits += 6
+			if bits >= 8 {
+				bits -= 8
+				data = append(data, byte(acc>>bits))
 			}
-			outA := (cov*uint32(math.Round(float64(a8)*alphaMul))*257 + 32768) >> 16
-			blendPixelStraight(canvas, (py*cw+px)*4, r8, g8, b8, uint8(outA))
+		}
+	}
+	return data
+}
+
+func (g *GlyphRasterizer) syncDocumentFonts(doc *ass.Document) {
+	var src *ass.EmbeddedFont
+	if len(doc.Fonts) > 0 {
+		src = &doc.Fonts[0]
+	}
+	if src == g.fontSource {
+		return
+	}
+	g.fontSource = src
+	g.docFonts = make(map[string]*sfnt.Font)
+	for key, face := range g.faceCache {
+		_ = face.Close()
+		delete(g.faceCache, key)
+	}
+	for _, item := range doc.Fonts {
+		f := parseSFNTFont(decodeFont(item.Lines))
+		if f == nil {
+			continue
+		}
+		family, _ := f.Name(nil, sfnt.NameIDFamily)
+		full, _ := f.Name(nil, sfnt.NameIDFull)
+		for _, name := range []string{family, full, strings.TrimSuffix(item.FileName, filepath.Ext(item.FileName))} {
+			if name != "" {
+				g.docFonts[strings.ToLower(name)] = f
+			}
 		}
 	}
 }

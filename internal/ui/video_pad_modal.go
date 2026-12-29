@@ -93,7 +93,7 @@ func videoLetterboxDialog(store *app.Store) {
 		})
 
 		DialogFooter(s.SpaceBetween, func() {
-			mui.Button("🔄 同步黑边画布至脚本 PlayRes").
+			mui.Button("同步黑边画布至脚本 PlayRes").
 				Tooltip("将 ASS PlayRes / LayoutRes 重采样为加黑边后的有效分辨率，使字幕落入底部黑边").
 				Style(StyleGhostBtn).
 				OnClick(func() { store.SyncScriptToLetterboxedVideo() })

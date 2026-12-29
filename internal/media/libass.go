@@ -3,8 +3,10 @@ package media
 
 import (
 	"encoding/binary"
+	"fmt"
 	"hash/fnv"
 	"math"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -220,36 +222,36 @@ func (r *ASSRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heigh
 		}
 	}
 
-	var canvas []byte
 	if r.usingDLL {
-		canvas = r.renderWithLibassLocked(doc, ms, width, height)
+		base := doc
+		var overlay []*ass.Event
 		if doc != nil && r.filterMode != ass.FilterEngineLibassStrict {
-			// Overlay any active events using VSFilterMod extended tags with real TrueType glyphs
-			var modOverlay []byte
 			for _, ev := range doc.Events {
-				if ev.IsComment || ms < ev.StartMS || ms >= ev.EndMS {
-					continue
-				}
-				mod := ass.ParseVSFilterModTags(ev.RawText)
-				if !mod.HasModTags {
-					continue
-				}
-				if modOverlay == nil {
-					modOverlay = make([]byte, len(canvas))
-					copy(modOverlay, canvas)
-				}
-				if r.glyphs == nil || !r.glyphs.RenderEventIntoCanvas(modOverlay, width, height, doc, ev, ms) {
-					renderModEventIntoCanvas(modOverlay, width, height, doc, ev, ms, mod)
+				if !ev.IsComment && ms >= ev.StartMS && ms < ev.EndMS && ass.ParseVSFilterModTags(ev.RawText).HasModTags {
+					overlay = append(overlay, ev)
 				}
 			}
-			if modOverlay != nil {
-				return modOverlay, nil
+			if len(overlay) > 0 {
+				base = doc.Clone()
+				for _, ev := range overlay {
+					if _, e := base.FindEventByID(ev.ID); e != nil {
+						e.IsComment = true
+					}
+				}
+			}
+		}
+		canvas := r.renderWithLibassLocked(base, ms, width, height)
+		if len(overlay) > 0 {
+			canvas = append([]byte(nil), canvas...)
+		}
+		for _, ev := range overlay {
+			if !r.glyphs.RenderEventIntoCanvas(canvas, width, height, doc, ev, ms) && ass.StripTags(ev.RawText) != "" {
+				return nil, fmt.Errorf("无法渲染第 %d 条字幕的字体", ev.ID)
 			}
 		}
 		return canvas, nil
 	}
-
-	return r.renderFallback(doc, ms, width, height), nil
+	return r.renderFallback(doc, ms, width, height)
 }
 
 // docFingerprint computes a fast, zero-allocation FNV-1a 64-bit hash over the ASS document's
@@ -270,9 +272,12 @@ func docFingerprint(doc *ass.Document) uint64 {
 			_, _ = h.Write(unsafe.Slice(unsafe.StringData(s), len(s)))
 		}
 	}
-	prx, pry := doc.PlayRes()
-	writeInt(int64(prx))
-	writeInt(int64(pry))
+	for _, kv := range doc.ScriptInfo {
+		if !kv.IsComment {
+			writeStr(kv.Key)
+			writeStr(kv.Value)
+		}
+	}
 	writeInt(int64(len(doc.Styles)))
 	for _, st := range doc.Styles {
 		writeStr(st.Name)
@@ -282,7 +287,12 @@ func docFingerprint(doc *ass.Document) uint64 {
 		writeStr(st.SecondaryColour)
 		writeStr(st.OutlineColour)
 		writeStr(st.BackColour)
-		writeInt(int64(st.Alignment))
+		for _, v := range [...]int{st.Bold, st.Italic, st.Underline, st.StrikeOut, st.BorderStyle, st.Encoding, st.Alignment} {
+			writeInt(int64(v))
+		}
+		for _, v := range [...]float64{st.ScaleX, st.ScaleY, st.Spacing, st.Angle} {
+			writeInt(int64(math.Float64bits(v)))
+		}
 		writeInt(int64(math.Float64bits(st.Outline)))
 		writeInt(int64(math.Float64bits(st.Shadow)))
 		writeInt(int64(st.MarginL))
@@ -298,9 +308,19 @@ func docFingerprint(doc *ass.Document) uint64 {
 		writeInt(ev.StartMS)
 		writeInt(ev.EndMS)
 		writeStr(ev.Style)
+		writeStr(ev.Effect)
+		writeInt(int64(ev.MarginL))
+		writeInt(int64(ev.MarginR))
+		writeInt(int64(ev.MarginV))
 		writeStr(ev.RawText)
 	}
 	writeInt(int64(len(doc.Fonts)))
+	for _, f := range doc.Fonts {
+		writeStr(f.FileName)
+		for _, ln := range f.Lines {
+			writeStr(ln)
+		}
+	}
 	return h.Sum64()
 }
 
@@ -456,57 +476,52 @@ func blendASSImage(canvas []byte, cw, ch int, img *assImage) {
 	}
 }
 
-// renderFallback renders real TrueType/OpenType CJK/Latin/Japanese glyphs with circular outline,
-// shadow, blur, karaoke sweep & VSFilterMod extensions when libass.dll is not installed.
-func (r *ASSRenderer) renderFallback(doc *ass.Document, ms int64, width, height int) []byte {
-	canvas := make([]byte, width*height*4)
-	if doc == nil {
-		return canvas
+// 仅检查实际由内置字形引擎处理的行。原生引擎有各自的字体选择规则。
+func (r *ASSRenderer) GlyphWarnings(doc *ass.Document) map[uint64]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.filterMode == ass.FilterEngineCSRIDLL && r.csri != nil && r.csri.IsLoaded() || r.usingDLL && r.filterMode == ass.FilterEngineLibassStrict {
+		return nil
 	}
+	g := r.glyphs
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.syncDocumentFonts(doc)
+	warnings := make(map[uint64]string)
 	for _, ev := range doc.Events {
-		if ev.IsComment || ms < ev.StartMS || ms >= ev.EndMS {
+		if ev.IsComment || r.usingDLL && !ass.ParseVSFilterModTags(ev.RawText).HasModTags {
 			continue
 		}
-		if r.glyphs != nil && r.glyphs.RenderEventIntoCanvas(canvas, width, height, doc, ev, ms) {
-			continue
-		}
-		clean := ass.StripTags(ev.RawText)
-		if clean == "" {
-			continue
-		}
-		st := doc.FindStyle(ev.Style)
-		cr, cg, cb, ca, ok := ass.ParseASSColor(st.PrimaryColour)
-		if !ok {
-			cr, cg, cb, ca = 255, 255, 255, 255
-		}
-		effA := ca
-		runeCount := len([]rune(clean))
-		boxW := int(math.Min(float64(width-80), math.Max(140, float64(runeCount)*st.Fontsize*0.72)))
-		boxH := int(math.Max(36, st.Fontsize*1.15))
-		cx := width / 2
-		cy := height - st.MarginV - boxH/2
-		if st.Alignment >= 7 {
-			cy = st.MarginV + boxH/2
-		} else if st.Alignment >= 4 {
-			cy = height / 2
-		}
-		x0, y0 := max(0, cx-boxW/2), max(0, cy-boxH/2)
-		x1, y1 := min(width, x0+boxW), min(height, y0+boxH)
-		or, og, ob, _, _ := ass.ParseASSColor(st.OutlineColour)
-		border := max(2, int(st.Outline))
-		for y := y0; y < y1; y++ {
-			for x := x0; x < x1; x++ {
-				inBorder := x < x0+border || x >= x1-border || y < y0+border || y >= y1-border
-				off := (y*width + x) * 4
-				if inBorder {
-					canvas[off], canvas[off+1], canvas[off+2], canvas[off+3] = or, og, ob, effA
-				} else {
-					canvas[off], canvas[off+1], canvas[off+2], canvas[off+3] = cr, cg, cb, effA
+		name := doc.FindStyle(ev.Style).Fontname
+		for _, tok := range ass.ParseTokens(ev.RawText) {
+			for _, tag := range tok.Tags {
+				if tag.Name == "fn" && strings.TrimSpace(tag.Args) != "" {
+					name = strings.TrimSpace(tag.Args)
 				}
 			}
 		}
+		if _, warning := g.fontForTextLocked(name, ass.StripTags(ev.RawText)); warning != "" {
+			warnings[ev.ID] = warning
+		}
 	}
-	return canvas
+	return warnings
+}
+
+// renderFallback renders real TrueType/OpenType CJK/Latin/Japanese glyphs with circular outline,
+// shadow, blur, karaoke sweep & VSFilterMod extensions when libass.dll is not installed.
+func (r *ASSRenderer) renderFallback(doc *ass.Document, ms int64, width, height int) ([]byte, error) {
+	canvas := make([]byte, width*height*4)
+	if doc != nil {
+		for _, ev := range doc.Events {
+			if ev.IsComment || ms < ev.StartMS || ms >= ev.EndMS || ass.StripTags(ev.RawText) == "" {
+				continue
+			}
+			if r.glyphs == nil || !r.glyphs.RenderEventIntoCanvas(canvas, width, height, doc, ev, ms) {
+				return nil, fmt.Errorf("无法渲染第 %d 条字幕的字体", ev.ID)
+			}
+		}
+	}
+	return canvas, nil
 }
 
 // MeasureText returns approximate text extents (width, height, descent, extLead) for Lua Automation 4 aegisub.text_extents().

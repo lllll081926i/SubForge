@@ -237,7 +237,7 @@ func HasAnimationTags(raw string) bool {
 		}
 		for _, t := range tok.Tags {
 			switch t.Name {
-			case "move", "t", "fad", "fade", "k", "kf", "ko", "K":
+			case "move", "moves3", "moves4", "mover", "jitter", "movevc", "t", "fad", "fade", "k", "kf", "ko", "K":
 				return true
 			}
 		}
@@ -259,7 +259,7 @@ func HasFadeOnlyAnimation(raw string) bool {
 			switch t.Name {
 			case "fad", "fade":
 				hasFade = true
-			case "move", "t", "k", "kf", "ko", "K":
+			case "move", "moves3", "moves4", "mover", "jitter", "movevc", "t", "k", "kf", "ko", "K":
 				return false
 			}
 		}

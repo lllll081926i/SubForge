@@ -56,6 +56,17 @@ func (s *Store) BatchShiftSelected(deltaMS int64) int {
 	return moved
 }
 
+// 只在界面线程复制文档，播放线程持有只读快照。
+func (s *Store) publishPlaybackDoc() {
+	if !s.IsPlaying.Peek() {
+		return
+	}
+	snap := s.Doc.Clone()
+	s.mu.Lock()
+	s.playbackDoc = snap
+	s.mu.Unlock()
+}
+
 // TogglePlayback starts or stops real-time A/V synced playback using persistent VideoStream + mygo/audio.
 func (s *Store) TogglePlayback() {
 	if s.IsPlaying.Peek() {
@@ -74,6 +85,8 @@ func (s *Store) StartPlayback() {
 	s.playCancel = cancel
 	s.mu.Unlock()
 	s.IsPlaying.Set(true)
+	s.publishPlaybackDoc()
+	video := s.Video
 
 	startMS := s.CurrentMS.Peek()
 	meta := s.Video.Meta()
@@ -112,10 +125,14 @@ func (s *Store) StartPlayback() {
 				plToClose.Close()
 			}
 			if isCurrent {
-				s.DispatchUI(func() { s.IsPlaying.Set(false) })
+				s.DispatchUI(func() {
+					if ctx.Err() == nil {
+						s.IsPlaying.Set(false)
+					}
+				})
 			}
 		}()
-		stream, err := s.Video.OpenStream(startFrame)
+		stream, err := video.OpenStream(startFrame)
 		if err != nil {
 			msg := "实时播放启动失败: " + err.Error()
 			s.DispatchUI(func() { s.Notify(msg) })
@@ -126,8 +143,6 @@ func (s *Store) StartPlayback() {
 		ticker := time.NewTicker(frameDur)
 		defer ticker.Stop()
 
-		var cachedSnap *ass.Document
-		var cachedVer uint64
 		frameMS := int64(float64(1000.0) / fps)
 		if frameMS < 16 {
 			frameMS = 16
@@ -154,15 +169,13 @@ func (s *Store) StartPlayback() {
 				}
 				var rgba []byte
 				if s.Renderer != nil && s.SubBitmap != nil {
-					// Only clone Doc when its Version actually changed (0 clones/sec during playback!)
 					s.mu.Lock()
-					curVer := s.Doc.Version
-					if cachedSnap == nil || curVer != cachedVer {
-						cachedSnap = s.Doc.Clone()
-						cachedVer = curVer
-					}
-					snap := cachedSnap
+					snap := s.playbackDoc
+					current := s.playGen == sessionGen
 					s.mu.Unlock()
+					if !current {
+						return
+					}
 					if buf, rerr := s.Renderer.RenderCanvasRGBA(snap, fr.PTSMS, fr.Width, fr.Height); rerr == nil {
 						rgba = buf
 					}
@@ -170,6 +183,11 @@ func (s *Store) StartPlayback() {
 				frame := fr
 				subPix := rgba
 				s.DispatchUI(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					s.lastYUV = frame
+					s.lastVideoFrame = frame.FrameIndex
 					s.CurrentMS.Set(frame.PTSMS)
 					s.VideoBitmap.UpdateYUV(&ui.YUVImage{
 						Format:  ui.I420,
@@ -413,7 +431,7 @@ func (s *Store) InspectExternalSUP(path string) error {
 	if err != nil {
 		return err
 	}
-	s.SUPReport.Set(insp.Report)
+	s.setMasteringReport(nil, insp.Report, s.CurrentPGOptions(false))
 	s.SUPInspectSummary.Set(fmt.Sprintf("已逆向体检 %s · %dx%d · %d DisplaySets · %d 调色板动画 · 最大 %d 窗 · 含0x00=%v · PASS=%v",
 		filepath.Base(path), insp.CanvasWidth, insp.CanvasHeight, insp.TotalDisplaySets,
 		insp.PaletteOnlyCount, insp.MaxWindowsUsed, insp.UsesIndexZero, insp.Report.Passed))
@@ -448,85 +466,106 @@ func (s *Store) TriggerAutosave() (string, error) {
 	return p, err
 }
 
-// RunVLMSignTypeset sends the current decoded video frame to a local/cloud VLM to generate ASS signs.
-func (s *Store) RunVLMSignTypeset() (int, error) {
+func (s *Store) RunVLMSignTypeset() {
+	s.FlushActiveEdit()
+	doc, video, version := s.Doc, s.Video, s.Doc.Version
+	w, h := doc.PlayRes()
 	ms := s.CurrentMS.Peek()
-	fi := s.Video.Meta().FrameIndexAt(ms)
-	frame, err := s.Video.DecodeFrame(fi)
-	if err != nil {
-		return 0, err
-	}
+	fi := video.Meta().FrameIndexAt(ms)
 	cfg := ai.CopilotConfig{
 		Endpoint: s.CopilotEndpoint.Peek(),
 		Model:    s.CopilotModel.Peek(),
 		APIKey:   s.CopilotAPIKey.Peek(),
 	}
-	signs, err := ai.GenerateSignsFromYUV(context.Background(), frame, 1920, 1080, ms, ms+3000, cfg)
-	if err != nil {
-		msg := "VLM 看图打屏幕字失败: " + err.Error()
-		s.DispatchUI(func() { s.Notify(msg) })
-		return 0, err
-	}
-	done := make(chan struct{})
-	s.DispatchUI(func() {
-		defer close(done)
-		_ = s.History.Commit(s.Doc, "VLM 看图生成屏幕字", func(d *ass.Document) error {
-			d.Events = append(d.Events, signs...)
-			return nil
+	go func() {
+		frame, err := video.DecodeFrame(fi)
+		if err != nil {
+			s.DispatchUI(func() { s.Notify(err.Error()) })
+			return
+		}
+		signs, err := ai.GenerateSignsFromYUV(context.Background(), frame, w, h, ms, ms+3000, cfg)
+		if err != nil {
+			msg := "VLM 看图打屏幕字失败: " + err.Error()
+			s.DispatchUI(func() { s.Notify(msg) })
+			return
+		}
+		s.DispatchUI(func() {
+			if s.Doc != doc || s.Video != video || doc.Version != version {
+				s.Notify("工程已改变，未写入识别结果")
+				return
+			}
+			if len(signs) == 0 {
+				s.Notify("未识别到屏幕文字")
+				return
+			}
+			_ = s.History.Commit(doc, "识别屏幕文字", func(d *ass.Document) error {
+				for _, sign := range signs {
+					sign.ID = ass.NewEventID()
+				}
+				d.Events = append(d.Events, signs...)
+				return nil
+			})
+			s.RefreshDerived()
+			s.RefreshVideoFrame()
+			s.Notify(fmt.Sprintf("✓ VLM 看图识别完成：已生成 %d 条屏幕字初稿", len(signs)))
 		})
-		s.RefreshDerived()
-		s.RefreshVideoFrame()
-		s.Notify(fmt.Sprintf("✓ VLM 看图识别完成：已生成 %d 条屏幕字初稿", len(signs)))
-	})
-	<-done
-	return len(signs), nil
+	}()
 }
 
-// RunLLMPolishSelected sends selected lines to the configured LLM for glossary & CPS polishing.
-func (s *Store) RunLLMPolishSelected() (int, error) {
+func (s *Store) RunLLMPolishSelected() {
+	s.FlushActiveEdit()
+	doc, version := s.Doc, s.Doc.Version
 	sel := s.ActiveTargetIDs()
 	var targets []*ass.Event
-	s.mu.Lock()
 	for _, ev := range s.Doc.Events {
 		if sel[ev.ID] && !ev.IsComment {
 			targets = append(targets, ev.Clone())
 		}
 	}
-	s.mu.Unlock()
 	if len(targets) == 0 {
-		return 0, nil
+		s.Notify("请先选择对白")
+		return
 	}
+	prompt := s.ASRContextPrompt.Peek()
 	cfg := ai.CopilotConfig{
 		Endpoint: s.CopilotEndpoint.Peek(),
 		Model:    s.CopilotModel.Peek(),
 		APIKey:   s.CopilotAPIKey.Peek(),
 	}
-	polished, err := ai.PolishSubtitles(context.Background(), targets, s.ASRContextPrompt.Peek(), 18.0, cfg)
-	if err != nil {
-		msg := "AI 润色失败: " + err.Error()
-		s.DispatchUI(func() { s.Notify(msg) })
-		return 0, err
-	}
-	updated := 0
-	done := make(chan struct{})
-	s.DispatchUI(func() {
-		defer close(done)
-		_ = s.History.Commit(s.Doc, "AI 语义润色与 CPS 优化", func(d *ass.Document) error {
-			for _, p := range polished {
-				if _, ev := d.FindEventByID(p.ID); ev != nil && p.Text != "" {
-					ev.RawText = p.Text
-					updated++
-				}
-			}
-			return nil
-		})
-		if _, ev := s.Doc.FindEventByID(s.SelectedID.Peek()); ev != nil {
-			s.EditText.Set(ev.RawText)
+	go func() {
+		polished, err := ai.PolishSubtitles(context.Background(), targets, prompt, 18.0, cfg)
+		if err != nil {
+			msg := "AI 润色失败: " + err.Error()
+			s.DispatchUI(func() { s.Notify(msg) })
+			return
 		}
-		s.RefreshDerived()
-		s.RefreshVideoFrame()
-		s.Notify(fmt.Sprintf("✓ AI 润色完成：已优化 %d 行字幕", updated))
-	})
-	<-done
-	return updated, nil
+		s.DispatchUI(func() {
+			if s.Doc != doc || doc.Version != version {
+				s.Notify("字幕已改变，未覆盖本地编辑")
+				return
+			}
+			allowed := map[uint64]string{}
+			for _, ev := range targets {
+				allowed[ev.ID] = ev.RawText
+			}
+			updated := 0
+			_ = s.History.Commit(s.Doc, "AI 语义润色与 CPS 优化", func(d *ass.Document) error {
+				for _, p := range polished {
+					original, ok := allowed[p.ID]
+					if _, ev := d.FindEventByID(p.ID); ok && ev != nil && ev.RawText == original && p.Text != "" {
+						delete(allowed, p.ID)
+						ev.RawText = p.Text
+						updated++
+					}
+				}
+				return nil
+			})
+			if _, ev := s.Doc.FindEventByID(s.SelectedID.Peek()); ev != nil {
+				s.EditText.Set(ev.RawText)
+			}
+			s.RefreshDerived()
+			s.RefreshVideoFrame()
+			s.Notify(fmt.Sprintf("✓ AI 润色完成：已优化 %d 行字幕", updated))
+		})
+	}()
 }

@@ -121,6 +121,8 @@ func (s *Store) SetFilterEngine(idx int) {
 	if idx < 0 || idx > 2 {
 		idx = 0
 	}
+	s.SUPReport.Set(nil)
+	s.SUPDisplaySets = nil
 	s.FilterEngine.Set(idx)
 	mode := filterEngineFromIndex(idx)
 	if s.Renderer != nil {
@@ -146,7 +148,7 @@ func (s *Store) SetFilterEngine(idx int) {
 			s.Notify("未发现外置 csri/VSFilterMod.dll，已自动由 SubForge 内置 Mod 引擎无缝接管渲染")
 		}
 	default:
-		s.Notify("✓ 已启用 SubForge 内置 VSFilterMod 扩展引擎（免 DLL 支持 \\1vc/\\distort/\\jitter/\\moves4 等全量标签）")
+		s.Notify("✓ 已启用 SubForge 内置 VSFilterMod 扩展引擎（免 DLL 支持 \\1vc/\\distort/\\jitter/\\moves4 等扩展标签）")
 	}
 }
 
@@ -413,6 +415,7 @@ func (s *Store) syncColorMatrixToPGOptions(opt *pgs.EncodeOptions) {
 		opt.HDRLumaScale = 1.0
 	} else {
 		opt.ColorMatrix = pgs.MatrixBT2020
-		opt.HDRLumaScale = s.SUPHDRScale.Peek() / 100.0
+		_, scale := ass.DetectDocumentRange(s.Doc)
+		opt.HDRLumaScale = min(1.0, s.SUPHDRScale.Peek()/100.0/max(0.4, scale))
 	}
 }

@@ -2,6 +2,7 @@
 package media
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
@@ -96,7 +97,7 @@ func (s *VideoStream) startFFmpeg(meta VideoMeta, toneMap bool, lb LetterboxConf
 		"-pix_fmt", "yuv420p",
 		"pipe:1",
 	)
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := mediaCommand(context.Background(), "ffmpeg", args...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -127,7 +128,9 @@ func (s *VideoStream) readFrameLocked() (*FrameYUV, error) {
 		return nil, io.EOF
 	}
 	if s.stdout == nil {
+		s.decoder.mu.Lock()
 		f := s.decoder.synthYUVFrame(s.curFrame)
+		s.decoder.mu.Unlock()
 		s.curFrame++
 		return f, nil
 	}

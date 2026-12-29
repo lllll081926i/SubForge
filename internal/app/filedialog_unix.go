@@ -68,3 +68,5 @@ func SaveFileDialog(title, defaultName, defaultExt string, filters []FileFilter)
 	}
 	return "", errors.New("未检测到系统保存对话框，请直接输入导出路径")
 }
+
+func ConfirmProjectChange(s *Store) bool { return s.SaveFromUI(false) }

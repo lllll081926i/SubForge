@@ -14,19 +14,10 @@ export default {
   windows: {
     arch: ["amd64"],
     subsystem: "windows",
-    installer: {
-      type: "nsis",
-      shortcutName: "SubForge Studio",
-      fileAssociations: [
-        { ext: ".ass", description: "Advanced SubStation Alpha Subtitle" },
-        { ext: ".ssa", description: "SubStation Alpha Subtitle" },
-        { ext: ".sup", description: "Blu-ray HDMV PGS Presentation Graphic Stream" },
-        { ext: ".srt", description: "SubRip Subtitle" },
-      ],
-    },
     extraFiles: [
       { from: "libs/", to: "libs/" },
-      { from: "scripts/", to: "scripts/" },
+      { from: "csri/", to: "csri/" },
+      { from: "models/", to: "models/" },
     ],
   },
 };

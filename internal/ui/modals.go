@@ -193,7 +193,7 @@ func styleManagerDialog(store *app.Store) {
 			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() {
 				store.StyleModalOpen.Set(false)
 			})
-			mui.Button("💾 保存样式").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("保存样式").Style(StyleAccentBtn).OnClick(func() {
 				store.SaveStyleFromEditor()
 				store.StyleModalOpen.Set(false)
 			})
@@ -217,7 +217,7 @@ func scriptPropertiesDialog(store *app.Store) {
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 			mui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
 				mui.Text("脚本分辨率与 YCbCr 色彩矩阵").Style(StyleSectionLabel)
-				mui.Button("🔄 一键同步片源参数").Style(StyleAccentBtn).OnClick(func() {
+				mui.Button("一键同步片源参数").Style(StyleAccentBtn).OnClick(func() {
 					store.SyncScriptHeadersWithVideo()
 				})
 			})
@@ -235,10 +235,10 @@ func scriptPropertiesDialog(store *app.Store) {
 				mui.Text("YCbCr Matrix").Style(StyleMuted)
 				mui.Select(store.ScriptYCbCrMatrix, []string{"TV.709", "PC.709", "TV.2020", "TV.601", "PC.601", "None"}).Label("色彩矩阵")
 				mui.Row().Style(s.Gap(6)).Children(func() {
-					mui.Button("📐 重采样坐标/字号").Style(StyleWarnBtn).OnClick(func() {
+					mui.Button("重采样坐标/字号").Style(StyleWarnBtn).OnClick(func() {
 						store.RunResampleResolution()
 					})
-					mui.Button("💾 仅保存头").Style(StyleAccentBtn).OnClick(func() {
+					mui.Button("仅保存头").Style(StyleAccentBtn).OnClick(func() {
 						store.SaveScriptPropertiesFromEditor()
 					})
 				})
@@ -263,10 +263,10 @@ func scriptPropertiesDialog(store *app.Store) {
 		})
 
 		DialogFooter(s.SpaceBetween, func() {
-			mui.Button("🧹 清理 0ms 幽灵行 / AI 碎轴").Style(StyleGhostBtn).OnClick(func() {
+			mui.Button("清理 0ms 幽灵行 / AI 碎轴").Style(StyleGhostBtn).OnClick(func() {
 				store.CleanAITimings()
 			})
-			mui.Button("📐 执行两点比例拉伸").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("执行两点比例拉伸").Style(StyleAccentBtn).OnClick(func() {
 				if _, err := store.ApplyLinearStretchFromInputs(); err != nil {
 					store.Notify("线性拉伸失败: " + err.Error())
 				}
@@ -327,7 +327,7 @@ func findReplaceDialog(store *app.Store) {
 			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() {
 				store.FindModalOpen.Set(false)
 			})
-			mui.Button("🔁 全部替换").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("全部替换").Style(StyleAccentBtn).OnClick(func() {
 				_, _, _ = store.RunFindReplace()
 			})
 		})
@@ -354,7 +354,7 @@ func shortcutsHelpDialog(store *app.Store) {
 			HairlineV()
 			mui.Column().Style(s.Grow(1), s.Padding(16), s.Gap(6)).Children(func() {
 				mui.Text("编辑、导出与全局导航").Style(StyleSectionLabel)
-				mui.Text("Ctrl + 1/2/3/4     秒切 4 大工作区\nCtrl + S / Shift+A 保存 / 另存工程\nCtrl + N / Enter   新建行 / 确认下一行\nCtrl + B / D / J   切分 / 复制 / 合并行\nCtrl + L / / / I   黑边 / 注释 / 偏移\nCtrl + Z / Y       撤销 / 重做 (含 Shift+Z)\nCtrl + O           导入 / 单文件互转\nCtrl + Shift + E   一键多格式批量导出\nCtrl + Shift + S   直接导出 .sup 字幕\nCtrl + F / H / K   搜索 / 替换 / 命令面板").Style(StyleMono)
+				mui.Text("Ctrl + 1/2/3/4     秒切 4 大工作区\nCtrl + S / Shift+A 保存 / 另存工程\nCtrl + N / Enter   新建行 / 确认下一行\nCtrl + B / D / J   切分 / 复制 / 合并行\nCtrl + L / I       黑边 / 偏移\nCtrl + /           切换注释\nCtrl + Z / Y       撤销 / 重做 (含 Shift+Z)\nCtrl + O           打开字幕\nCtrl + Shift + O   打开视频\nCtrl + Q           退出工作台\nCtrl + Shift + E   一键多格式批量导出\nCtrl + Shift + S   直接导出 .sup 字幕\nCtrl + F / H / K   搜索 / 替换 / 命令面板").Style(StyleMono)
 			})
 		})
 	})

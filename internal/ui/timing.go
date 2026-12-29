@@ -102,7 +102,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	// Fill background matching ColWaveCanvas (#F8FAFC)
-	bg := color.RGBA{0xF8, 0xFA, 0xFC, 0xFF}
+	bg := color.RGBA{0x10, 0x15, 0x1D, 0xFF}
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i] = bg.R
 		img.Pix[i+1] = bg.G
@@ -161,7 +161,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 		if viewMode == "hybrid" {
 			specTop = int(float64(h) * 0.56)
 			specH = h - specTop
-			fillRectBlend(0, specTop, w, specTop+1, 0xE5, 0xE7, 0xEB, 1.0)
+			fillRectBlend(0, specTop, w, specTop+1, 0x30, 0x3C, 0x4A, 1.0)
 		}
 		for c := 0; c < cols; c++ {
 			srcCol := colStart + c*spanCols/cols
@@ -185,7 +185,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 				if mag > 0.6 {
 					fillRectBlend(x0, y0, x1, y1, 0xF5, 0x9E, 0x0B, min(0.75, mag*0.8))
 				} else {
-					fillRectBlend(x0, y0, x1, y1, 0x3B, 0x82, 0xF6, min(0.55, mag*0.65))
+					fillRectBlend(x0, y0, x1, y1, 0x79, 0x86, 0xFF, min(0.55, mag*0.65))
 				}
 			}
 		}
@@ -197,7 +197,10 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 			waveH = int(float64(h) * 0.56)
 		}
 		midY := waveH / 2
-		fillRectBlend(0, midY, w, midY+1, 0xE5, 0xE7, 0xEB, 1.0)
+		fillRectBlend(0, midY, w, midY+1, 0x30, 0x3C, 0x4A, 1.0)
+		for x := w / 10; x < w; x += max(1, w/10) {
+			fillRectBlend(x, 0, x+1, h, 0x49, 0x63, 0x76, 0.22)
+		}
 		pkStart := max(0, int(fStart*float64(len(audio.PeaksMax))))
 		pkEnd := min(len(audio.PeaksMax), max(pkStart+1, int(math.Ceil(fEnd*float64(len(audio.PeaksMax))))))
 		pkSpan := pkEnd - pkStart
@@ -214,7 +217,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 			}
 			x0 := i * w / buckets
 			x1 := max(x0+1, (i+1)*w/buckets-1)
-			fillRectBlend(x0, midY-amp, x1, midY+amp, 0x3B, 0x82, 0xF6, 0.72)
+			fillRectBlend(x0, midY-amp, x1, midY+amp, 0x56, 0xDD, 0xC9, 0.87)
 		}
 	}
 
@@ -223,7 +226,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 			continue
 		}
 		x := int(float64(kf-viewStartMS) / winDur * float64(w))
-		fillRectBlend(x, 0, x+1, h, 0xDC, 0x26, 0x26, 0.48)
+		fillRectBlend(x, 0, x+1, h, 0xF5, 0xB7, 0x66, 0.48)
 	}
 	return img
 }
@@ -293,14 +296,13 @@ func videoPreviewCard(store *app.Store) {
 			s.Gap(10),
 		).Children(func() {
 			mui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				mui.Text("视频预览").Style(StyleTitle)
+				mui.Text("视频预览").Style(StyleTitle, s.Shrink(0))
 				mui.Button("打开").Tooltip("打开本地视频片源…（也支持直接拖放视频到窗口）").Style(StyleFlatBtn).OnClick(func() {
 					store.BrowseOpenVideo()
 				})
 				mui.Text(func() string {
 					ms := store.CurrentMS.Get()
-					fi := store.Video.Meta().FrameIndexAt(ms)
-					return fmt.Sprintf("#%d · %s", fi, ass.FormatTimestamp(ms))
+					return ass.FormatTimestamp(ms)
 				}).ContentTransition(NumRoll).Style(s.FontSize(12), s.Font("monospace"), s.TextColor(ColTextMuted))
 			})
 			mui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
@@ -376,7 +378,7 @@ func videoPreviewCard(store *app.Store) {
 			s.Overflow(s.Clip),
 		).ContextMenu(func(m *mui.Menu) {
 			m.Item("打开本地视频片源…").OnClick(func() { store.BrowseOpenVideo() })
-			m.Item("视频上下加黑边 (16:9 / 16:10 / 手动)…").Shortcut(mui.Cmd, mui.KeyL).OnClick(func() { store.PadModalOpen.Set(true) })
+			m.Item("视频上下加黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
 			m.Separator()
 			m.Item("切换 HDR → SDR 色调映射预览").OnClick(func() { store.VideoToneMap.Update(func(v bool) bool { return !v }) })
 			m.Item("复位 100% 画面缩放与平移").Shortcut(mui.Cmd, mui.Key0).OnClick(func() { store.ResetVideoView() })
@@ -607,8 +609,8 @@ func audioAndEditorCard(store *app.Store) {
 
 		waveCanvas := mui.Box().Style(
 			s.Width(s.Fill),
-			s.Height(168),
-			s.Shrink(0),
+			s.Height(168), s.MinHeight(64),
+			s.Shrink(1),
 			s.Background(ColWaveCanvas),
 			s.Cursor(s.CursorCrosshair),
 			s.Overflow(s.Clip),
@@ -626,6 +628,7 @@ func audioAndEditorCard(store *app.Store) {
 			lastWaveWidth = max(float32(1), r.W)
 			audio := store.Audio
 			if audio == nil || audio.DurationMS() <= 0 {
+				p.Text(p.ShapeText("当前视频没有可用音轨", s.Of(s.FontSize(13)), 240), r.X+18, r.Y+r.H/2-8, ColTextMuted)
 				return
 			}
 			viewMode := store.AudioViewMode.Peek()
@@ -650,6 +653,24 @@ func audioAndEditorCard(store *app.Store) {
 			}
 			p.Clip(r, 0, func() {
 				p.Image(cachedWaveBmp, r, mui.Contain)
+				p.Fill(mui.Rect{X: r.X, Y: r.Y, W: r.W, H: 19}, ColWaveCanvas.Alpha(0.95), 0)
+				tick := int64(60000)
+				for _, interval := range [...]int64{100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000} {
+					if float64(interval)*float64(r.W) >= 72*winDur {
+						tick = interval
+						break
+					}
+				}
+				labelStyle := s.Of(s.FontSize(10), s.Font("monospace"))
+				for ms := (viewStartMS / tick) * tick; ms < viewEndMS; ms += tick {
+					x := msToX(ms)
+					p.Line(x, r.Y+3, x, r.Y+16, 1, ColBorderStrong)
+					p.Text(p.ShapeText(fmt.Sprintf("%02d:%02d.%01d", ms/60000, ms/1000%60, ms/100%10), labelStyle, 64), x+5, r.Y+3, ColTextMuted)
+					for i := 1; i < 4; i++ {
+						xx := msToX(ms + int64(i)*tick/4)
+						p.Line(xx, r.Y+15, xx, r.Y+19, 1, ColBorderStrong)
+					}
+				}
 
 				if _, ev := store.Doc.FindEventByID(store.SelectedID.Peek()); ev != nil {
 					x0 := msToX(ev.StartMS)
@@ -829,26 +850,26 @@ func audioAndEditorCard(store *app.Store) {
 					m.Item("✨ 花字：鎏金标题花字").OnClick(func() { store.ApplyASSTagPreset("fancy_gold") })
 					m.Item("✨ 花字：弹性弹出 / 综艺贴纸").OnClick(func() { store.ApplyASSTagPreset("fancy_variety") })
 					m.Separator()
-					m.Item("⚡ Mod：四角霓虹渐变 (\\1vc)").OnClick(func() { store.ApplyASSTagPreset("mod_vc_neon") })
-					m.Item("⚡ Mod：四点透视看板 (\\distort)").OnClick(func() { store.ApplyASSTagPreset("mod_distort_sign") })
-					m.Item("⚡ Mod：高频震动抖字 (\\jitter)").OnClick(func() { store.ApplyASSTagPreset("mod_jitter_shake") })
-					m.Item("⚡ Mod：贝塞尔曲线飞入 (\\moves4)").OnClick(func() { store.ApplyASSTagPreset("mod_moves4_bezier") })
+					m.Item("Mod：四角霓虹渐变 (\\1vc)").OnClick(func() { store.ApplyASSTagPreset("mod_vc_neon") })
+					m.Item("Mod：四点透视看板 (\\distort)").OnClick(func() { store.ApplyASSTagPreset("mod_distort_sign") })
+					m.Item("Mod：高频震动抖字 (\\jitter)").OnClick(func() { store.ApplyASSTagPreset("mod_jitter_shake") })
+					m.Item("Mod：贝塞尔曲线飞入 (\\moves4)").OnClick(func() { store.ApplyASSTagPreset("mod_moves4_bezier") })
 					m.Separator()
-					m.Item("🎬 特效：屏幕字微柔化 (\\blur0.5)").OnClick(func() { store.ApplyASSTagPreset("fx_screen_soft") })
-					m.Item("🎬 特效：3D 透视看板 / 遮罩擦除").OnClick(func() { store.ApplyASSTagPreset("fx_3d_sign") })
+					m.Item("特效：屏幕字微柔化 (\\blur0.5)").OnClick(func() { store.ApplyASSTagPreset("fx_screen_soft") })
+					m.Item("特效：3D 透视看板 / 遮罩擦除").OnClick(func() { store.ApplyASSTagPreset("fx_3d_sign") })
 					m.Separator()
-					m.Item("🌐 双语：单行精排 (中白+外亮土黄)").OnClick(func() { store.ApplyASSTagPreset("tl_bilingual_inline") })
-					m.Item("📝 译注：顶部【注】清晰注释").OnClick(func() { store.ApplyASSTagPreset("tl_top_note") })
+					m.Item("双语：单行精排 (中白+外亮土黄)").OnClick(func() { store.ApplyASSTagPreset("tl_bilingual_inline") })
+					m.Item("译注：顶部【注】清晰注释").OnClick(func() { store.ApplyASSTagPreset("tl_top_note") })
 					m.Separator()
-					m.Item("🎵 歌词：顶部淡入 (中文纯白)").OnClick(func() { store.ApplyASSTagPreset("lyrics_top_fade") })
-					m.Item("🎵 歌词：外语原词 (亮土黄 #F2C96B)").OnClick(func() { store.ApplyASSTagPreset("lyrics_foreign") })
-					m.Item("🎤 卡拉OK：平滑扫色 (\\kf)").OnClick(func() { store.ApplyASSTagPreset("karaoke_kf_smooth") })
-					m.Item("🎤 卡拉OK：逐字节拍 (\\k)").OnClick(func() { store.ApplyASSTagPreset("karaoke_k_step") })
-					m.Item("🎤 卡拉OK：描边点亮 (\\ko)").OnClick(func() { store.ApplyASSTagPreset("karaoke_ko_outline") })
+					m.Item("歌词：顶部淡入 (中文纯白)").OnClick(func() { store.ApplyASSTagPreset("lyrics_top_fade") })
+					m.Item("歌词：外语原词 (亮土黄 #F2C96B)").OnClick(func() { store.ApplyASSTagPreset("lyrics_foreign") })
+					m.Item("卡拉OK：平滑扫色 (\\kf)").OnClick(func() { store.ApplyASSTagPreset("karaoke_kf_smooth") })
+					m.Item("卡拉OK：逐字节拍 (\\k)").OnClick(func() { store.ApplyASSTagPreset("karaoke_k_step") })
+					m.Item("卡拉OK：描边点亮 (\\ko)").OnClick(func() { store.ApplyASSTagPreset("karaoke_ko_outline") })
 					m.Separator()
-					m.Item("🧹 中文对白去标点改空格").OnClick(func() { store.QuickDialoguePunctToSpace() })
-					m.Item("📐 一键智能语义断句 (\\N)").OnClick(func() { store.QuickAutoBreakLines() })
-					m.Item("🌐 中英 / 双语自动对齐合并…").OnClick(func() { store.BilingualModalOpen.Set(true) })
+					m.Item("中文对白去标点改空格").OnClick(func() { store.QuickDialoguePunctToSpace() })
+					m.Item("一键智能语义断句 (\\N)").OnClick(func() { store.QuickAutoBreakLines() })
+					m.Item("中英 / 双语自动对齐合并…").OnClick(func() { store.BilingualModalOpen.Set(true) })
 					m.Item("⭐ 选中多语种行设为自定义预览文本").OnClick(func() { store.AddSelectedLanguagesToCustomPreviewText() })
 				}).Tooltip("一键应用花字 / VSFilterMod / 特效 / 翻译 / 歌词 / 卡拉OK 标签与文本整理").Style(StyleFlatBtn)
 				mui.Button("注释").Tooltip("切换对白 / 注释行 (Ctrl+/)").Style(StyleFlatBtn).OnClick(func() { store.ToggleCommentSelected() })
@@ -871,14 +892,14 @@ func audioAndEditorCard(store *app.Store) {
 			s.Gap(6),
 		).Children(func() {
 			mui.DynamicOn(store.DocVersion.Get, func(_ int) {
-				mui.Select(store.EditStyle, store.StyleNameList()).Label("行样式").OnChange(func() {
+				mui.Select(store.EditStyle, store.StyleNameList()).Label("行样式").Style(s.Width(110), s.MinWidth(78), s.MaxWidth(110)).OnChange(func() {
 					store.SetActiveLineStyle(store.EditStyle.Peek())
 				})
 			})
 			mui.Text("起").Style(s.FontSize(11), s.TextColor(ColTextMuted))
 			mui.TextInput(store.EditStartStr).
 				Tooltip("开始时间（输入后回车或失焦生效）").
-				Style(StyleMonoInput, s.Width(86), s.PaddingX(6), s.PaddingY(3)).
+				Style(StyleMonoInput, s.Width(88), s.Shrink(0), s.PaddingX(5), s.PaddingY(3)).
 				OnFocusLeave(func() { _ = store.CommitActiveLineTimes(store.EditStartStr.Peek(), store.EditEndStr.Peek()) }).
 				OnKey(func(ev mui.KeyEvent) bool {
 					if ev.Key == mui.KeyEnter {
@@ -890,7 +911,7 @@ func audioAndEditorCard(store *app.Store) {
 			mui.Text("止").Style(s.FontSize(11), s.TextColor(ColTextMuted))
 			mui.TextInput(store.EditEndStr).
 				Tooltip("结束时间（输入后回车或失焦生效）").
-				Style(StyleMonoInput, s.Width(86), s.PaddingX(6), s.PaddingY(3)).
+				Style(StyleMonoInput, s.Width(88), s.Shrink(0), s.PaddingX(5), s.PaddingY(3)).
 				OnFocusLeave(func() { _ = store.CommitActiveLineTimes(store.EditStartStr.Peek(), store.EditEndStr.Peek()) }).
 				OnKey(func(ev mui.KeyEvent) bool {
 					if ev.Key == mui.KeyEnter {
@@ -899,7 +920,7 @@ func audioAndEditorCard(store *app.Store) {
 					}
 					return false
 				})
-			mui.Text("角色").Style(s.FontSize(11), s.TextColor(ColTextMuted))
+			mui.Text("角色").Style(s.Shrink(0), s.FontSize(11), s.TextColor(ColTextMuted))
 			mui.TextInput(store.EditActor).
 				Placeholder("角色/说话人").
 				Style(StyleInput, s.Grow(1), s.MinWidth(70), s.PaddingX(6), s.PaddingY(3)).
@@ -911,7 +932,7 @@ func audioAndEditorCard(store *app.Store) {
 					}
 					return false
 				})
-			mui.Select(store.EditLayer, []string{"L0", "L1", "L2", "L3", "L4", "L5"}).Label("图层").OnChange(func() {
+			mui.Select(store.EditLayer, []string{"L0", "L1", "L2", "L3", "L4", "L5"}).Label("图层").Style(s.Width(72), s.MinWidth(56), s.MaxWidth(72)).OnChange(func() {
 				store.SetActiveLineLayer(store.EditLayer.Peek())
 			})
 		})
@@ -930,14 +951,14 @@ func audioAndEditorCard(store *app.Store) {
 				s.Width(s.Fill),
 				s.Grow(1),
 				s.Shrink(1),
-				s.MinHeight(0),
+				s.MinHeight(62),
 				s.Background(ColCanvas),
 				s.BorderWidth(0),
 				s.Radius(0),
 				s.PaddingX(16),
 				s.PaddingY(12),
 				s.Font("monospace"),
-				s.FontSize(13),
+				s.FontSize(15),
 				s.TextColor(ColText),
 			)
 	})
@@ -1088,7 +1109,7 @@ func subtitleGridCard(store *app.Store) {
 						if row.IsComment {
 							textCol = ColTextMuted
 						}
-						mui.Text(row.RawText).Style(s.FontSize(12), s.TextColor(textCol))
+						mui.Text(row.RawText).Style(s.FontSize(13), s.TextColor(textCol))
 					}
 				}).
 					RowHeight(34).

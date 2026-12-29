@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Package ui implements SubForge's minimalist modern light flat split-pane studio design system
-// leveraging MyGo v1.0 GPU paint-only transitions, ContentTransition numeric rolling,
-// native tooltips, popovers, context menus, floating toasts, and virtualized tables.
+// 字幕工作台的颜色、排版和交互动效。
 package ui
 
 import (
@@ -11,29 +9,27 @@ import (
 	mui "github.com/egoist/mygo/ui"
 )
 
-// Refined Modern Light Palette — pure white surfaces, neutral pearl chrome,
-// architectural 1px hairlines, deep charcoal typography, restrained cobalt accent.
 var (
-	ColCanvas       = s.Hex("#FFFFFF") // Pure white content canvas
-	ColSidebar      = s.Hex("#FAFAFB") // Neutral pearl chrome (bars, headers, secondary rails)
-	ColCard         = s.Hex("#FFFFFF") // Flat borderless pane surface
-	ColElevated     = s.Hex("#F4F4F6") // Soft tactile neutral control surface
-	ColHover        = s.Hex("#EAECEF") // Subtle hover surface
-	ColBorder       = s.Hex("#E5E7EB") // Crisp 1px architectural hairline divider
-	ColBorderStrong = s.Hex("#D1D5DB") // Input / button / dialog subtle edge
-	ColBorderFocus  = s.Hex("#2563EB") // Cobalt focus ring
-	ColMediaWell    = s.Hex("#0F172A") // Neutral obsidian cinema matte for video frames
-	ColWaveCanvas   = s.Hex("#F9FAFB") // Airy acoustic canvas for waveform & chart
-	ColText         = s.Hex("#111827") // Deep charcoal primary text
-	ColTextMuted    = s.Hex("#6B7280") // Calm neutral secondary text
-	ColAccent       = s.Hex("#2563EB") // Restrained cobalt primary accent
-	ColAccentHover  = s.Hex("#1D4ED8") // Hover cobalt
-	ColAccentSoft   = s.Hex("#EFF6FF") // Whisper-soft blue tint
-	ColAccentText   = s.Hex("#FFFFFF") // White on cobalt
-	ColSuccess      = s.Hex("#16A34A") // Calm emerald
-	ColWarning      = s.Hex("#D97706") // Warm amber
-	ColDanger       = s.Hex("#DC2626") // Crisp red
-	ColPurple       = s.Hex("#7C3AED") // Subtle violet
+	ColCanvas       = s.Hex("#15191F")
+	ColSidebar      = s.Hex("#1B2028")
+	ColCard         = s.Hex("#1B2028")
+	ColElevated     = s.Hex("#252C36")
+	ColHover        = s.Hex("#323D49")
+	ColBorder       = s.Hex("#2A323D")
+	ColBorderStrong = s.Hex("#394651")
+	ColBorderFocus  = s.Hex("#50DBBE")
+	ColMediaWell    = s.Hex("#080B10")
+	ColWaveCanvas   = s.Hex("#10151D")
+	ColText         = s.Hex("#EBF0F6")
+	ColTextMuted    = s.Hex("#A2B0C0")
+	ColAccent       = s.Hex("#59DFC0")
+	ColAccentHover  = s.Hex("#79EED4")
+	ColAccentSoft   = s.Hex("#18393A")
+	ColAccentText   = s.Hex("#09221F")
+	ColSuccess      = s.Hex("#67DAB1")
+	ColWarning      = s.Hex("#F8BE72")
+	ColDanger       = s.Hex("#FF8585")
+	ColPurple       = s.Hex("#B39AFF")
 )
 
 // Paint-only GPU micro-transitions with Oklab perceptual color interpolation & native Pose Enter/Exit.
@@ -44,10 +40,10 @@ var (
 	NumRoll    = mui.ContentTransition{Numeric: true, Animation: mui.Animation{Duration: 140 * time.Millisecond, Ease: mui.EaseOut}}
 )
 
-// StudioTheme configures MyGo's native LightTheme tokens to match our refined modern light aesthetic.
+// 同步原生控件与工作台的颜色。
 func StudioTheme() *mui.Theme {
-	t := mui.LightTheme()
-	t.Dark = false
+	t := mui.DarkTheme()
+	t.Dark = true
 	t.Background = ColCanvas
 	t.Surface = ColElevated
 	t.SurfaceHover = ColHover
@@ -58,12 +54,12 @@ func StudioTheme() *mui.Theme {
 	t.TextMuted = ColTextMuted
 	t.Accent = ColAccent
 	t.AccentHover = ColAccentHover
-	t.AccentPressed = s.Hex("#1E40AF")
+	t.AccentPressed = s.Hex("#38BCA6")
 	t.AccentText = ColAccentText
 	t.Success = ColSuccess
 	t.Warning = ColWarning
 	t.Danger = ColDanger
-	t.Selection = ColAccent.Alpha(0.14)
+	t.Selection = ColAccent.Alpha(0.22)
 	t.Focus = ColAccent
 	t.Scrollbar = ColBorderStrong
 	t.Radius = 6
@@ -104,7 +100,7 @@ var (
 			s.BoxShadow{Y: 16, Blur: 40, Color: s.Hex("#0F172A").Alpha(0.14)},
 			s.BoxShadow{Y: 4, Blur: 12, Color: s.Hex("#0F172A").Alpha(0.06)},
 		),
-		s.Enter(s.Scale(0.985), s.Y(4)),
+		s.Enter(s.Scale(0.978), s.Y(9), s.Opacity(0)), s.Exit(s.Scale(0.985), s.Y(4), s.Opacity(0)),
 		AnimModal,
 	)
 	StyleInput = s.Of(
@@ -113,7 +109,7 @@ var (
 		s.BorderWidth(1),
 		s.Radius(6),
 		s.FontSize(12),
-		s.TextColor(ColText),
+		s.TextColor(ColText), s.Focused(s.BorderColor(ColAccent)), s.Hover(s.BorderColor(ColTextMuted)),
 		AnimFast,
 	)
 	StyleMonoInput = s.Of(
@@ -123,11 +119,11 @@ var (
 		s.Radius(6),
 		s.Font("monospace"),
 		s.FontSize(12),
-		s.TextColor(ColText),
+		s.TextColor(ColText), s.Focused(s.BorderColor(ColAccent)), s.Hover(s.BorderColor(ColTextMuted)),
 		AnimFast,
 	)
 	StyleTitle = s.Of(
-		s.FontSize(12),
+		s.FontSize(13),
 		s.FontWeight(s.Semibold),
 		s.TextColor(ColText),
 	)
@@ -146,7 +142,7 @@ var (
 		s.TextColor(ColText),
 	)
 	StyleGhostBtn = s.Of(
-		s.Background(ColCanvas),
+		s.Background(ColElevated),
 		s.BorderColor(ColBorderStrong),
 		s.BorderWidth(1),
 		s.Radius(6),
@@ -154,8 +150,8 @@ var (
 		s.PaddingY(5),
 		s.FontSize(12),
 		s.TextColor(ColText),
-		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(ColElevated), s.BorderColor(ColBorderStrong)),
+		s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97), s.Y(1)),
+		s.Hover(s.Background(ColHover), s.BorderColor(ColTextMuted)),
 		AnimFast,
 	)
 	StyleFlatBtn = s.Of(
@@ -165,7 +161,7 @@ var (
 		s.PaddingY(4),
 		s.FontSize(12),
 		s.TextColor(ColTextMuted),
-		s.Cursor(s.CursorPointer),
+		s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97), s.Y(1)),
 		s.Hover(s.Background(ColElevated), s.TextColor(ColText)),
 		AnimFast,
 	)
@@ -177,7 +173,7 @@ var (
 		s.FontSize(12),
 		s.FontWeight(s.Semibold),
 		s.TextColor(ColAccentText),
-		s.Cursor(s.CursorPointer),
+		s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97), s.Y(1)),
 		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: ColAccent.Alpha(0.24)}),
 		s.Hover(s.Background(ColAccentHover), s.Y(-0.5)),
 		AnimFast,
@@ -192,7 +188,7 @@ var (
 		s.FontSize(12),
 		s.FontWeight(s.Semibold),
 		s.TextColor(ColWarning),
-		s.Cursor(s.CursorPointer),
+		s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97), s.Y(1)),
 		s.Hover(s.Background(ColWarning.Alpha(0.18))),
 		AnimFast,
 	)

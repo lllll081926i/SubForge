@@ -58,7 +58,9 @@ func (h *History) Undo(doc *Document) (string, bool) {
 	h.undo[len(h.undo)-1] = snapshot{}
 	h.undo = h.undo[:len(h.undo)-1]
 	h.redo = append(h.redo, snapshot{label: last.label, doc: doc.Clone()})
+	revision := doc.Version
 	*doc = *last.doc
+	doc.Version = revision
 	doc.BumpVersion()
 	return last.label, true
 }
@@ -73,7 +75,9 @@ func (h *History) Redo(doc *Document) (string, bool) {
 	h.redo[len(h.redo)-1] = snapshot{}
 	h.redo = h.redo[:len(h.redo)-1]
 	h.undo = append(h.undo, snapshot{label: last.label, doc: doc.Clone()})
+	revision := doc.Version
 	*doc = *last.doc
+	doc.Version = revision
 	doc.BumpVersion()
 	return last.label, true
 }

@@ -61,13 +61,21 @@ func TestMCPSecurityHardeningGuards(t *testing.T) {
 	}
 
 	// 5. Path traversal guard in subforge_export_scenarist_sup base_name
-	_, err = srv.CallTool(context.Background(), "subforge_export_scenarist_sup", json.RawMessage(`{"out_dir":"`+t.TempDir()+`","base_name":"../../escape"}`))
+	args, err := json.Marshal(map[string]string{"out_dir": t.TempDir(), "base_name": "../../escape"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.CallTool(context.Background(), "subforge_export_scenarist_sup", args)
 	if err == nil || !strings.Contains(err.Error(), "invalid base_name") {
 		t.Fatalf("expected invalid base_name traversal block, got err=%v", err)
 	}
 
 	// 6. 8K OOM cap in subforge_export_transparent_png
-	_, err = srv.CallTool(context.Background(), "subforge_export_transparent_png", json.RawMessage(`{"out_path":"`+t.TempDir()+`/huge.png","width":50000,"height":50000}`))
+	args, err = json.Marshal(map[string]any{"out_path": t.TempDir() + "/huge.png", "width": 50000, "height": 50000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.CallTool(context.Background(), "subforge_export_transparent_png", args)
 	if err == nil || !strings.Contains(err.Error(), "8K safety cap") {
 		t.Fatalf("expected 8K safety cap error, got err=%v", err)
 	}

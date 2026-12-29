@@ -147,7 +147,7 @@ func templateGalleryPanel(store *app.Store) {
 						}
 						if len(tags) > 0 {
 							mui.Box().Style(s.Width(s.Fill), s.PaddingX(10), s.PaddingY(6), s.Background(ColAccentSoft), s.Radius(5)).Children(func() {
-								mui.Text("当前自定义预览文本 · " + strings.Join(tags, " | ")).Style(s.FontSize(11), s.TextColor(ColAccent))
+								mui.Text("当前自定义预览文本 · "+strings.Join(tags, " | ")).Style(s.FontSize(11), s.TextColor(ColAccent))
 							})
 						}
 					}
@@ -347,7 +347,7 @@ func liveTemplatePreviewStage(store *app.Store) {
 				if key == "" {
 					return "免应用实时预览"
 				}
-				return "👁 实时预览中 · 未修改工程"
+				return "实时预览中 · 未修改工程"
 			}).Style(StyleSectionLabel)
 			mui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 				mui.Button("+ 选行作文本").

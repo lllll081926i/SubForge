@@ -88,7 +88,7 @@ func (s *Store) RefreshConvertPreview() {
 	s.IOPreviewText.Set(preview)
 }
 
-// ImportSubtitleFromFile loads an .ass / .ssa / .srt / .vtt / .lrc file into the studio (undoable).
+// ImportSubtitleFromFile loads an .ass / .ssa / .srt / .vtt / .lrc file into a new project.
 func (s *Store) ImportSubtitleFromFile(path string) (ass.SubtitleFormat, int, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -106,13 +106,13 @@ func (s *Store) ImportSubtitleFromFile(path string) (ass.SubtitleFormat, int, er
 		s.Notify("字幕解析失败: " + err.Error())
 		return "", 0, err
 	}
-	fk, cnt, rerr := s.replaceDocumentWithImported(filepath.Base(path), fmtKind, parsed)
+	target := ""
+	if fmtKind == ass.FormatASS && strings.EqualFold(filepath.Ext(path), ".ass") {
+		target = path
+	}
+	fk, cnt, rerr := s.replaceDocumentWithImported(filepath.Base(path), target, fmtKind, parsed)
 	if rerr == nil {
 		s.RecordRecentProject(path)
-		if fmtKind == ass.FormatASS {
-			s.ActiveFilePath.Set(path)
-			s.IsDirty.Set(false)
-		}
 	}
 	return fk, cnt, rerr
 }
@@ -129,31 +129,19 @@ func (s *Store) ImportSubtitleFromText(raw string) (ass.SubtitleFormat, int, err
 		s.Notify("解析失败: " + err.Error())
 		return "", 0, err
 	}
-	return s.replaceDocumentWithImported("imported."+string(fmtKind), fmtKind, parsed)
+	return s.replaceDocumentWithImported("imported."+string(fmtKind), "", fmtKind, parsed)
 }
 
-func (s *Store) replaceDocumentWithImported(name string, fmtKind ass.SubtitleFormat, parsed *ass.Document) (ass.SubtitleFormat, int, error) {
+func (s *Store) replaceDocumentWithImported(name, path string, fmtKind ass.SubtitleFormat, parsed *ass.Document) (ass.SubtitleFormat, int, error) {
 	if parsed == nil || len(parsed.Events) == 0 {
 		err := fmt.Errorf("未识别到有效字幕行 (%s)", strings.ToUpper(string(fmtKind)))
 		s.Notify(err.Error())
 		return fmtKind, 0, err
 	}
-	_ = s.History.Commit(s.Doc, "导入字幕 ("+strings.ToUpper(string(fmtKind))+")", func(d *ass.Document) error {
-		d.SectionOrder = append([]string(nil), parsed.SectionOrder...)
-		d.RawSections = make(map[string][]string, len(parsed.RawSections))
-		for k, v := range parsed.RawSections {
-			d.RawSections[k] = append([]string(nil), v...)
-		}
-		d.ScriptInfo = append([]ass.KVLine(nil), parsed.ScriptInfo...)
-		d.Styles = append([]ass.Style(nil), parsed.Styles...)
-		d.Events = make([]*ass.Event, len(parsed.Events))
-		for i, ev := range parsed.Events {
-			d.Events[i] = ev.Clone()
-		}
-		return nil
-	})
-	s.Folds = nil
-	s.ProjectTitle.Set(name)
+	if !s.CanReplace() {
+		return fmtKind, 0, ErrDialogCancelled
+	}
+	s.installDocument(parsed, name, path, path == "")
 	firstID := s.Doc.Events[0].ID
 	s.SelectedSet.Clear()
 	s.SelectedSet.Add(firstID)
@@ -164,7 +152,7 @@ func (s *Store) replaceDocumentWithImported(name string, fmtKind ass.SubtitleFor
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
 	s.RefreshConvertPreview()
-	s.Notify(fmt.Sprintf("已导入 %s (%s · %d 行，可随时 Ctrl+Z 撤销)", name, strings.ToUpper(string(fmtKind)), len(s.Doc.Events)))
+	s.Notify(fmt.Sprintf("已导入 %s (%s · %d 行)", name, strings.ToUpper(string(fmtKind)), len(s.Doc.Events)))
 	return fmtKind, len(s.Doc.Events), nil
 }
 
@@ -182,6 +170,8 @@ func (s *Store) ExportCurrentSubtitle(outPath string, target ass.SubtitleFormat)
 
 	var buf bytes.Buffer
 	opts := s.srtExportOptions()
+	warning := ""
+	opts.WarnLongCue = func(n int) { warning = fmt.Sprintf(" · %d 条超过两行，请复核", n) }
 	var err error
 	switch target {
 	case ass.FormatSRT:
@@ -204,7 +194,7 @@ func (s *Store) ExportCurrentSubtitle(outPath string, target ass.SubtitleFormat)
 		s.Notify("写入失败: " + err.Error())
 		return 0, err
 	}
-	s.Notify(fmt.Sprintf("已导出 %s 格式至 %s (%d 行)", strings.ToUpper(string(target)), outPath, len(s.Doc.Events)))
+	s.Notify(fmt.Sprintf("已导出 %s 格式至 %s (%d 行)", strings.ToUpper(string(target)), outPath, len(s.Doc.Events)) + warning)
 	return len(s.Doc.Events), nil
 }
 

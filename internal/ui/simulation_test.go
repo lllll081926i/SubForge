@@ -66,8 +66,8 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 
 	// 2. Real Mouse Drag on Split Dividers + Layout Preset Swapping + JSON Persistence!
 	beforeTop := store.Layout.TimingTopPct.Peek()
-	// On 1440x900: top bar=50, pad=10, workspace=800 -> 50% divider is at y=460
-	tester.Drag(mui.Point{X: 720, Y: 460}, mui.Point{X: 720, Y: 540})
+	// 工作区上下边界分别在 59 和 871，分隔线位于中点。
+	tester.Drag(mui.Point{X: 720, Y: 465}, mui.Point{X: 720, Y: 540})
 	tester.Frame()
 	afterTop := store.Layout.TimingTopPct.Peek()
 	t.Logf("Split vertical drag: before=%.1f%% after=%.1f%%", beforeTop, afterTop)
@@ -98,6 +98,8 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 
 	// Restore classic layout & test responsive window resizing (1280x720 -> 1920x1080 -> 1440x900)
 	store.ResetLayout()
+	tester.Resize(1120, 720)
+	saveTesterPNG(t, tester, shotDir, "16_compact.png")
 	tester.Resize(1280, 720)
 	tester.Frame()
 	tester.Resize(1920, 1080)
@@ -128,7 +130,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 		t.Fatalf("expected TPP modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "06_tpp_modal.png")
-	if err := tester.Click("⚡ 执行时间轴后处理"); err != nil {
+	if err := tester.Click("执行时间轴后处理"); err != nil {
 		t.Fatalf("click Execute TPP failed: %v", err)
 	}
 
@@ -139,7 +141,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 		t.Fatalf("expected Select Lines modal to render")
 	}
 	store.SelectPattern.Set("星")
-	if err := tester.Click("🎯 立即筛选选中"); err != nil {
+	if err := tester.Click("立即筛选选中"); err != nil {
 		t.Fatalf("click Select Lines failed: %v", err)
 	}
 
@@ -179,11 +181,18 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	if _, err := os.Stat(srtOutPath); err != nil {
 		t.Fatalf("expected converted .srt file to exist: %v", err)
 	}
-	// Verify re-importing the converted SRT file works cleanly and can be undone!
+	// 导入其他格式时隔离工程和撤销历史。
+	original := store.Doc.Clone()
 	if fmtKind, n, err := store.ImportSubtitleFromFile(srtOutPath); err != nil || fmtKind != "srt" || n == 0 {
 		t.Fatalf("ImportSubtitleFromFile failed: fmt=%s n=%d err=%v", fmtKind, n, err)
 	}
-	store.Undo() // restore original rich ASS doc for studio screenshots
+	store.Undo()
+	if store.History.CanUndo() || store.ActiveFilePath.Peek() != "" {
+		t.Fatal("导入跨越工程边界")
+	}
+	if _, _, err := store.ImportSubtitleFromText(original.String()); err != nil {
+		t.Fatal(err)
+	}
 
 	// 3f. Resolution Resampler + Join Lines + Visual Rotate Z & Visual Scale
 	store.LoadScriptPropertiesToEditor()
@@ -267,7 +276,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	store.ShowTracks.Set(false)
 
 	store.ActiveTab.Set(1)
-	store.FXPanelTab.Set(1) // Dedicated AE Motion Easing Curve tab!
+	store.FXPanelTab.Set(1)     // Dedicated AE Motion Easing Curve tab!
 	store.MotionCurveIdx.Set(1) // Elastic Pop curve
 	settleModal()
 	saveTesterPNG(t, tester, shotDir, "15_ae_easing_curve.png")
@@ -375,4 +384,3 @@ func TestMyGoNativeFeaturesAnd5000RowSmoothness(t *testing.T) {
 		tester.Frame()
 	}
 }
-

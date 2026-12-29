@@ -174,3 +174,41 @@ end)
 		t.Fatalf("unexpected LuaJIT output: %q", doc.Events[0].RawText)
 	}
 }
+
+func TestSelectedScriptAndGranularity(t *testing.T) {
+	dir := t.TempDir()
+	src, err := os.ReadFile("../../scripts/trim.lua")
+	if os.Getenv("SUBFORGE_NATIVE") != "" {
+		src, err = os.ReadFile("scripts/trim.lua")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "trim.lua")
+	if err := os.WriteFile(path, src, 0644); err != nil {
+		t.Fatal(err)
+	}
+	e := lua.NewEngine(dir)
+	defer e.Close()
+	var results []string
+	for _, mode := range []string{"syl", "char", "line"} {
+		d := ass.NewDocument(1920, 1080)
+		d.Events = []*ass.Event{{ID: 1, StartMS: 100, EndMS: 2100, RawText: "{\\kf40}星海{\\kf160}上空"}}
+		if _, err := e.RunSelected(d, []uint64{1}, 0, mode, 2); err != nil {
+			t.Fatal(err)
+		}
+		results = append(results, d.Events[2].RawText)
+	}
+	if results[0] == results[1] || results[1] == results[2] || results[0] == results[2] {
+		t.Fatal("粒度未生效", results)
+	}
+	if !e.HasLuaJIT() {
+		return
+	}
+	d := ass.SampleDocument()
+	d.Events[0].RawText = "  校对  "
+	e.TrustScript(e.Scripts()[1].SHA256)
+	if _, err := e.RunSelected(d, []uint64{d.Events[0].ID}, 1, "syl", 2); err != nil || d.Events[0].RawText != "校对" {
+		t.Fatal("无法执行所选脚本", err, d.Events[0].RawText)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"sort"
 )
 
 // SUPInspection summarizes a reverse-parsed external Blu-ray .sup file and its Scenarist compliance.
@@ -25,6 +26,8 @@ func ReadSUP(r io.Reader) ([]DisplaySet, int, int, byte, error) {
 	var sets []DisplaySet
 	var cur DisplaySet
 	inDS := false
+	pending := map[uint16]int{}
+	visible := false
 	canvasW, canvasH := 1920, 1080
 	fpsCode := byte(0x10)
 	hdr := make([]byte, 13)
@@ -52,6 +55,12 @@ func ReadSUP(r io.Reader) ([]DisplaySet, int, int, byte, error) {
 		}
 
 		seg := Segment{PTS: pts, DTS: dts, Type: segType, Body: body}
+		if !inDS && segType != SegPCS {
+			return nil, 0, 0, 0, fmt.Errorf("显示集缺少 PCS")
+		}
+		if inDS && segType == SegPCS {
+			return nil, 0, 0, 0, fmt.Errorf("显示集缺少 END")
+		}
 		if !inDS {
 			cur = DisplaySet{PTS: pts, DTS: dts}
 			inDS = true
@@ -61,6 +70,9 @@ func ReadSUP(r io.Reader) ([]DisplaySet, int, int, byte, error) {
 
 		switch segType {
 		case SegPCS:
+			if len(body) < 11 {
+				return nil, 0, 0, 0, fmt.Errorf("PCS 数据不完整")
+			}
 			if len(body) >= 11 {
 				canvasW = int(binary.BigEndian.Uint16(body[0:2]))
 				canvasH = int(binary.BigEndian.Uint16(body[2:4]))
@@ -84,18 +96,86 @@ func ReadSUP(r io.Reader) ([]DisplaySet, int, int, byte, error) {
 				}
 			}
 		case SegODS:
+			if len(body) < 4 {
+				return nil, 0, 0, 0, fmt.Errorf("ODS 数据不完整")
+			}
+			id := binary.BigEndian.Uint16(body)
+			remain, ok := pending[id]
+			if body[3]&128 != 0 {
+				if ok || len(body) < 11 {
+					return nil, 0, 0, 0, fmt.Errorf("ODS 起始片段异常")
+				}
+				remain = int(body[4])<<16 | int(body[5])<<8 | int(body[6])
+				remain -= len(body) - 7
+			} else if !ok {
+				return nil, 0, 0, 0, fmt.Errorf("ODS 缺少首片")
+			} else {
+				remain -= len(body) - 4
+			}
+			if body[3]&64 != 0 {
+				if remain != 0 {
+					return nil, 0, 0, 0, fmt.Errorf("ODS 长度不匹配")
+				}
+				delete(pending, id)
+				visible = true
+			} else {
+				pending[id] = remain
+			}
 			if len(body) >= 11 && (body[3]&0x80 != 0) {
 				w := int(binary.BigEndian.Uint16(body[7:9]))
 				h := int(binary.BigEndian.Uint16(body[9:11]))
 				cur.ObjectBytes += w * h
 			}
 		case SegEND:
+			if len(pending) > 0 {
+				return nil, 0, 0, 0, fmt.Errorf("ODS 缺少末片")
+			}
 			sets = append(sets, cur)
 			cur = DisplaySet{}
 			inDS = false
 		}
 	}
+	if inDS || !visible {
+		return nil, 0, 0, 0, fmt.Errorf("SUP 为空或末尾缺少 END")
+	}
 	return sets, canvasW, canvasH, fpsCode, nil
+}
+
+// DisplaySetAt 返回当前时刻的显示集。清屏或首句之前返回 -1。
+func DisplaySetAt(sets []DisplaySet, ms int64) int {
+	if ms < 0 {
+		return -1
+	}
+	i := sort.Search(len(sets), func(i int) bool { return sets[i].PTS > uint64(ms)*90 }) - 1
+	if i < 0 || len(sets[i].Windows) == 0 {
+		return -1
+	}
+	return i
+}
+
+// DecodePreview 还原编码器生成的调色板动画。增量帧复用最近的对象数据。
+func DecodePreview(sets []DisplaySet, i int, opt EncodeOptions) ([]byte, error) {
+	if i < 0 || i >= len(sets) {
+		return nil, fmt.Errorf("无效的显示集索引")
+	}
+	ds := sets[i]
+	if ds.IsPalAnim {
+		j := i - 1
+		for j >= 0 && sets[j].IsPalAnim {
+			j--
+		}
+		if j < 0 || len(sets[j].Windows) == 0 {
+			return nil, fmt.Errorf("调色板更新缺少基础画面")
+		}
+		ds.Segments = append([]Segment(nil), ds.Segments...)
+		for _, seg := range sets[j].Segments {
+			if seg.Type == SegODS {
+				ds.Segments = append(ds.Segments, seg)
+			}
+		}
+	}
+	pixels, _, err := DecodeDisplaySetRGBA(ds, opt.CanvasWidth, opt.CanvasHeight, opt.ColorMatrix)
+	return pixels, err
 }
 
 // DecodeDisplaySetRGBA decodes an EpochStart DisplaySet's PDS + ODS segments back into

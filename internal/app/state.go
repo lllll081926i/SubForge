@@ -52,15 +52,26 @@ type EventRow struct {
 
 // Store holds the complete reactive state of a SubForge studio window.
 type Store struct {
-	mu sync.Mutex
+	Quit           func()
+	mu             sync.Mutex
+	savedRevision  uint64
+	reportRevision uint64
+	reportOptions  pgs.EncodeOptions
+	reportMode     ass.FilterEngineMode
+	playbackDoc    *ass.Document
+	ConfirmChange  func() bool
+	closing        chan struct{}
+	asrCancel      context.CancelFunc
+	mediaEpoch     uint64
 
-	Doc      *ass.Document
-	History  *ass.History
-	Video    *media.VideoDecoder
-	Audio    *media.AudioTrack
-	Renderer *media.ASSRenderer
-	Lua      *lua.Engine
-	ASR      *asr.Engine
+	Doc       *ass.Document
+	History   *ass.History
+	Video     *media.VideoDecoder
+	Audio     *media.AudioTrack
+	demoAudio *media.AudioTrack
+	Renderer  *media.ASSRenderer
+	Lua       *lua.Engine
+	ASR       *asr.Engine
 
 	// Bitmaps for zero-copy GPU video + subtitle rendering
 	VideoBitmap *ui.Bitmap
@@ -68,13 +79,13 @@ type Store struct {
 	lastYUV     *media.FrameYUV
 
 	// Workspace navigation, customizable persistent layout & modals
-	ActiveTab        *ui.Signal[int] // 0=Timing, 1=Typeset, 2=SUP Mastering, 3=Local ASR & AI
-	Layout           *LayoutSignals
-	CommandState     *command.State
-	LuaModalOpen     *ui.Signal[bool]
-	HelpModalOpen    *ui.Signal[bool]
-	FXPanelTab       *ui.Signal[int] // 0=基础调参, 1=AE动效曲线, 2=模板预览, 3=AI与体检
-	BDLiveLint       *ui.Signal[bool]
+	ActiveTab          *ui.Signal[int] // 0=Timing, 1=Typeset, 2=SUP Mastering, 3=Local ASR & AI
+	Layout             *LayoutSignals
+	CommandState       *command.State
+	LuaModalOpen       *ui.Signal[bool]
+	HelpModalOpen      *ui.Signal[bool]
+	FXPanelTab         *ui.Signal[int] // 0=基础调参, 1=AE动效曲线, 2=模板预览, 3=AI与体检
+	BDLiveLint         *ui.Signal[bool]
 	ToastText          *ui.Signal[string]
 	ProjectTitle       *ui.Signal[string]
 	ActiveFilePath     *ui.Signal[string]
@@ -84,8 +95,8 @@ type Store struct {
 	ExportProgress     *ui.Signal[float64]
 	ExportProgressText *ui.Signal[string]
 	VideoInfoSummary   *ui.Signal[string]
-	VideoToneMap     *ui.Signal[bool]
-	DocVersion       *ui.Signal[int]
+	VideoToneMap       *ui.Signal[bool]
+	DocVersion         *ui.Signal[int]
 
 	// SDR / HDR Mastering, Bilingual Presets, Built-in VSFilterMod Engine & Live Template Preview
 	SourceRangeMode  *ui.Signal[int]    // 0=SDR BT.709, 1=HDR10 PQ, 2=HLG
@@ -94,7 +105,7 @@ type Store struct {
 	FilterEngine     *ui.Signal[int]    // 0=SubForge内置Mod引擎, 1=标准libass严格兼容, 2=外置CSRI DLL桥接
 	ModCSRIStatus    *ui.Signal[string] // ProbeVSFilterModCSRI() status
 	PreviewPresetKey *ui.Signal[string] // Non-destructive live template preview key ("" = off)
-	TemplateCatIdx   *ui.Signal[int] // 0=双语规范, 1=VSFilterMod, 2=花字, 3=特效, 4=翻译注释, 5=歌词卡拉OK, 6=自定义
+	TemplateCatIdx   *ui.Signal[int]    // 0=双语规范, 1=VSFilterMod, 2=花字, 3=特效, 4=翻译注释, 5=歌词卡拉OK, 6=自定义
 	FansubIssues     *ui.Signal[[]ass.FansubIssue]
 	TextIssues       *ui.Signal[[]ass.TextCheckIssue]
 
@@ -307,21 +318,20 @@ type Store struct {
 	LuaBDCheck     *ui.Signal[bool]
 
 	// Local ASR, Multimodal AI Copilot & AI-Native MCP signals
-	ASRDevice        *ui.Signal[string]
+
 	ASRModelID       *ui.Signal[string]
 	ASRContextPrompt *ui.Signal[string]
 	ASRLocalEndpoint *ui.Signal[string]
 	ASRVAD           *ui.Signal[bool]
-	ASRForcedAligner *ui.Signal[bool]
-	ASRSingingMode   *ui.Signal[bool]
-	ASRKeyframe      *ui.Signal[bool]
-	ASRDiarize       *ui.Signal[bool]
-	ASRKaraoke       *ui.Signal[bool]
-	ASROptimalInfo   *ui.Signal[string]
-	ASRProgress      *ui.Signal[float64]
-	ASRStage         *ui.Signal[string]
-	ASRSegments      *ui.Signal[[]asr.TranscriptSegment]
-	ASRRunning       *ui.Signal[bool]
+
+	ASRKeyframe *ui.Signal[bool]
+	ASRDiarize  *ui.Signal[bool]
+	ASRKaraoke  *ui.Signal[bool]
+
+	ASRProgress *ui.Signal[float64]
+	ASRStage    *ui.Signal[string]
+	ASRSegments *ui.Signal[[]asr.TranscriptSegment]
+	ASRRunning  *ui.Signal[bool]
 
 	CopilotEndpoint *ui.Signal[string]
 	CopilotModel    *ui.Signal[string]
@@ -362,26 +372,26 @@ func NewStoreWithDataDir(dataDir string) *Store {
 	customLib := ass.LoadCustomTemplateLibrary(filepath.Join(dataDir, "templates.json"))
 
 	st := &Store{
-		DataDir:      dataDir,
-		Doc:          doc,
-		History:      ass.NewHistory(120),
-		Video:        video,
-		Audio:        audioTrack,
-		Renderer:     rend,
-		Lua:          luaEng,
-		ASR:          asrEng,
-		VideoBitmap:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
-		SubBitmap:    ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
+		DataDir: dataDir, closing: make(chan struct{}), savedRevision: doc.Version,
+		Doc:     doc,
+		History: ass.NewHistory(120),
+		Video:   video,
+		Audio:   audioTrack, demoAudio: audioTrack,
+		Renderer:    rend,
+		Lua:         luaEng,
+		ASR:         asrEng,
+		VideoBitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
+		SubBitmap:   ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
 
-		ActiveTab:        ui.NewSignal(0),
-		Layout:           NewLayoutSignals(filepath.Join(dataDir, "layout.json")),
-		CommandState:     command.NewState(),
-		LuaModalOpen:     ui.NewSignal(false),
-		HelpModalOpen:    ui.NewSignal(false),
-		FXPanelTab:       ui.NewSignal(2),
-		BDLiveLint:       ui.NewSignal(true),
-		ToastText:          ui.NewSignal("就绪 · Go + MyGo Windows 原生 GPU 字幕工作台（拖动分隔线可自由调整布局）"),
-		ProjectTitle:       ui.NewSignal("EP01_BD_Remux.ass"),
+		ActiveTab:          ui.NewSignal(0),
+		Layout:             NewLayoutSignals(filepath.Join(dataDir, "layout.json")),
+		CommandState:       command.NewState(),
+		LuaModalOpen:       ui.NewSignal(false),
+		HelpModalOpen:      ui.NewSignal(false),
+		FXPanelTab:         ui.NewSignal(2),
+		BDLiveLint:         ui.NewSignal(false),
+		ToastText:          ui.NewSignal("演示工程 · 拖入视频或字幕开始制作"),
+		ProjectTitle:       ui.NewSignal("星海 · 示例.ass"),
 		ActiveFilePath:     ui.NewSignal(""),
 		IsDirty:            ui.NewSignal(false),
 		RecentProjects:     ui.NewSignalFunc(loadRecentProjectsFile(filepath.Join(dataDir, "recent_projects.json")), func(_, _ []string) bool { return false }),
@@ -389,8 +399,8 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		ExportProgress:     ui.NewSignal(0.0),
 		ExportProgressText: ui.NewSignal(""),
 		VideoInfoSummary:   ui.NewSignal(formatVideoSummary(video.Meta())),
-		VideoToneMap:     ui.NewSignal(true),
-		DocVersion:       ui.NewSignal(1),
+		VideoToneMap:       ui.NewSignal(true),
+		DocVersion:         ui.NewSignal(1),
 
 		SourceRangeMode:  ui.NewSignal(0),
 		SubRangeMode:     ui.NewSignal(0),
@@ -484,25 +494,25 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		TSOrgY:             ui.NewSignal(540.0),
 		TSScaleX:           ui.NewSignal(100.0),
 		TSScaleY:           ui.NewSignal(100.0),
-		VideoZoom:         ui.NewSignal(1.0),
-		VideoPanX:         ui.NewSignal(0.0),
-		VideoPanY:         ui.NewSignal(0.0),
-		PadModalOpen:      ui.NewSignal(false),
-		VideoPadMode:      ui.NewSignal("none"),
-		VideoPadTopPx:     ui.NewSignal(0.0),
-		VideoPadBottomPx:  ui.NewSignal(0.0),
-		VideoPadSummary:   ui.NewSignal("原画"),
-		ScriptModalOpen:   ui.NewSignal(false),
-		ScriptPlayResX:    ui.NewSignal("1920"),
-		ScriptPlayResY:    ui.NewSignal("1080"),
-		ScriptLayoutResX:  ui.NewSignal("1920"),
-		ScriptLayoutResY:  ui.NewSignal("1080"),
-		ScriptYCbCrMatrix: ui.NewSignal("TV.709"),
-		ResSyncWarning:    ui.NewSignal(""),
-		RetimeSrcStart:    ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
-		RetimeSrcEnd:      ui.NewSignal(ass.FormatTimestamp(doc.Events[len(doc.Events)-1].EndMS)),
-		RetimeDstStart:    ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
-		RetimeDstEnd:      ui.NewSignal(ass.FormatTimestamp(doc.Events[len(doc.Events)-1].EndMS)),
+		VideoZoom:          ui.NewSignal(1.0),
+		VideoPanX:          ui.NewSignal(0.0),
+		VideoPanY:          ui.NewSignal(0.0),
+		PadModalOpen:       ui.NewSignal(false),
+		VideoPadMode:       ui.NewSignal("none"),
+		VideoPadTopPx:      ui.NewSignal(0.0),
+		VideoPadBottomPx:   ui.NewSignal(0.0),
+		VideoPadSummary:    ui.NewSignal("原画"),
+		ScriptModalOpen:    ui.NewSignal(false),
+		ScriptPlayResX:     ui.NewSignal("1920"),
+		ScriptPlayResY:     ui.NewSignal("1080"),
+		ScriptLayoutResX:   ui.NewSignal("1920"),
+		ScriptLayoutResY:   ui.NewSignal("1080"),
+		ScriptYCbCrMatrix:  ui.NewSignal("TV.709"),
+		ResSyncWarning:     ui.NewSignal(""),
+		RetimeSrcStart:     ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
+		RetimeSrcEnd:       ui.NewSignal(ass.FormatTimestamp(doc.Events[len(doc.Events)-1].EndMS)),
+		RetimeDstStart:     ui.NewSignal(ass.FormatTimestamp(doc.Events[0].StartMS)),
+		RetimeDstEnd:       ui.NewSignal(ass.FormatTimestamp(doc.Events[len(doc.Events)-1].EndMS)),
 
 		SelectedID:      ui.NewSignal(doc.Events[0].ID),
 		SelectedSet:     ui.NewSet(doc.Events[0].ID),
@@ -557,23 +567,23 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		StyleScaleY:       ui.NewSignal(doc.Styles[0].ScaleY),
 		StyleSpacing:      ui.NewSignal(doc.Styles[0].Spacing),
 
-		TSTool:        ui.NewSignal(0),
-		FXFontSize:    ui.NewSignal(56.0),
-		FXBorder:      ui.NewSignal(2.5),
-		FXBlur:        ui.NewSignal(2.0),
-		FXRotateZ:     ui.NewSignal(0.0),
+		TSTool:         ui.NewSignal(0),
+		FXFontSize:     ui.NewSignal(56.0),
+		FXBorder:       ui.NewSignal(2.5),
+		FXBlur:         ui.NewSignal(2.0),
+		FXRotateZ:      ui.NewSignal(0.0),
 		FXFadeIn:       ui.NewSignal(250.0),
 		FXFadeOut:      ui.NewSignal(250.0),
 		FXGlowOn:       ui.NewSignal(true),
 		MotionCurveIdx: ui.NewSignal(0),
 		MotionDurMS:    ui.NewSignal(320.0),
-		TSPosX:        ui.NewSignal(960.0),
-		TSPosY:        ui.NewSignal(540.0),
-		QuadCorners:   [4][2]float64{{680, 420}, {1240, 400}, {1220, 620}, {660, 640}},
-		ClipRect:      [4]float64{320, 220, 1600, 860},
-		EyedropperASS: ui.NewSignal("&HFFFFFF&"),
-		EyedropperHex: ui.NewSignal("#FFFFFF"),
-		ActiveHandle:  -1,
+		TSPosX:         ui.NewSignal(960.0),
+		TSPosY:         ui.NewSignal(540.0),
+		QuadCorners:    [4][2]float64{{680, 420}, {1240, 400}, {1220, 620}, {660, 640}},
+		ClipRect:       [4]float64{320, 220, 1600, 860},
+		EyedropperASS:  ui.NewSignal("&HFFFFFF&"),
+		EyedropperHex:  ui.NewSignal("#FFFFFF"),
+		ActiveHandle:   -1,
 
 		SUPProfile:        ui.NewSignal(int(pgs.ProfileScenaristDirectMux)),
 		SUPHDRScale:       ui.NewSignal(72.0),
@@ -592,21 +602,19 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		LuaModeParam:   ui.NewSignal("音节级 (syl)"),
 		LuaBDCheck:     ui.NewSignal(true),
 
-		ASRDevice:        ui.NewSignal(string(asr.DeviceDirectML)),
 		ASRModelID:       ui.NewSignal("qwen3-asr-0.6b-int8"),
-		ASRContextPrompt: ui.NewSignal("星海, 观星台, 蓝光母版, 角色名/专有名词词表"),
+		ASRContextPrompt: ui.NewSignal(""),
 		ASRLocalEndpoint: ui.NewSignal(""),
 		ASRVAD:           ui.NewSignal(true),
-		ASRForcedAligner: ui.NewSignal(true),
-		ASRSingingMode:   ui.NewSignal(true),
-		ASRKeyframe:      ui.NewSignal(true),
-		ASRDiarize:       ui.NewSignal(true),
-		ASRKaraoke:       ui.NewSignal(false),
-		ASROptimalInfo:   ui.NewSignal(asr.OptimalInferenceConfig("qwen3-asr-0.6b-int8", asr.DeviceDirectML, 0).Summary()),
-		ASRProgress:      ui.NewSignal(0.0),
-		ASRStage:         ui.NewSignal("就绪 · 已自动应用 Qwen3-ASR-0.6B 最优推理配置"),
-		ASRSegments:      ui.NewSignalFunc([]asr.TranscriptSegment(nil), func(_, _ []asr.TranscriptSegment) bool { return false }),
-		ASRRunning:       ui.NewSignal(false),
+
+		ASRKeyframe: ui.NewSignal(true),
+		ASRDiarize:  ui.NewSignal(false),
+		ASRKaraoke:  ui.NewSignal(false),
+
+		ASRProgress: ui.NewSignal(0.0),
+		ASRStage:    ui.NewSignal("就绪 · 打开含音轨的视频后开始识别"),
+		ASRSegments: ui.NewSignalFunc([]asr.TranscriptSegment(nil), func(_, _ []asr.TranscriptSegment) bool { return false }),
+		ASRRunning:  ui.NewSignal(false),
 
 		CopilotEndpoint: ui.NewSignal("http://127.0.0.1:11434/v1"),
 		CopilotModel:    ui.NewSignal("qwen2.5vl:7b"),
@@ -621,11 +629,20 @@ func NewStoreWithDataDir(dataDir string) *Store {
 
 	st.CheckVideoScriptSync()
 	st.RefreshDerived()
-	st.RunScenaristCheck(false)
+	st.RefreshVideoFrame()
 	return st
 }
 
 func (s *Store) Close() {
+	select {
+	case <-s.closing:
+		return
+	default:
+		close(s.closing)
+	}
+	if s.asrCancel != nil {
+		s.asrCancel()
+	}
 	s.StopPlayback()
 	s.StopMCPServer()
 	if s.activeAudioPlayer != nil {
@@ -647,6 +664,11 @@ func (s *Store) Notify(msg string) {
 }
 
 func (s *Store) RefreshDerived() {
+	if s.reportRevision != s.Doc.Version {
+		s.SUPReport.Set(nil)
+		s.SUPDisplaySets = nil
+	}
+	s.publishPlaybackDoc()
 	fps := s.Video.Meta().FPS()
 	issues := fx.RunQC(s.Doc, fps)
 	s.QCIssues.Set(issues)
@@ -756,16 +778,12 @@ func (s *Store) RefreshDerived() {
 		}
 		s.SyncActiveEventMetaSignals(ev)
 	}
-	if s.Doc != nil && s.Doc.Version > 1 {
-		s.IsDirty.Set(true)
-	}
+	s.IsDirty.Set(s.Doc.Version != s.savedRevision)
 	s.DocVersion.Update(func(v int) int { return v + 1 })
 }
 
 func (s *Store) SelectEvent(id uint64) {
-	if id != s.SelectedID.Peek() {
-		s.FlushActiveEdit()
-	}
+	s.FlushActiveEdit()
 	_, ev := s.Doc.FindEventByID(id)
 	if ev == nil {
 		return
@@ -792,18 +810,23 @@ func (s *Store) RefreshVideoFrame() {
 	fi := s.Video.Meta().FrameIndexAt(ms)
 	if fi != s.lastVideoFrame || s.lastYUV == nil {
 		yuv, err := s.Video.DecodeFrame(fi)
-		if err == nil && yuv != nil {
-			s.lastYUV = yuv
-			s.lastVideoFrame = fi
-			s.VideoBitmap.UpdateYUV(&ui.YUVImage{
-				Format:  ui.I420,
-				Width:   yuv.Width,
-				Height:  yuv.Height,
-				Planes:  [3][]byte{yuv.Y, yuv.U, yuv.V},
-				Strides: [3]int{yuv.StrideY, yuv.StrideUV, yuv.StrideUV},
-				Matrix:  ui.BT709,
-			})
+		if err != nil || yuv == nil {
+			s.lastYUV = nil
+			s.VideoBitmap.Update(image.NewRGBA(image.Rect(0, 0, 640, 360)))
+			s.SubBitmap.Update(image.NewRGBA(image.Rect(0, 0, 640, 360)))
+			s.Notify(fmt.Sprintf("视频解码失败 · %v", err))
+			return
 		}
+		s.lastYUV = yuv
+		s.lastVideoFrame = fi
+		s.VideoBitmap.UpdateYUV(&ui.YUVImage{
+			Format:  ui.I420,
+			Width:   yuv.Width,
+			Height:  yuv.Height,
+			Planes:  [3][]byte{yuv.Y, yuv.U, yuv.V},
+			Strides: [3]int{yuv.StrideY, yuv.StrideUV, yuv.StrideUV},
+			Matrix:  ui.BT709,
+		})
 	}
 	if s.Renderer != nil && s.SubBitmap != nil {
 		renderDoc := s.Doc
@@ -835,6 +858,9 @@ func (s *Store) RefreshVideoFrame() {
 				Stride: subW * 4,
 				Rect:   image.Rect(0, 0, subW, subH),
 			})
+		} else {
+			s.SubBitmap.Update(image.NewRGBA(image.Rect(0, 0, subW, subH)))
+			s.Notify(err.Error())
 		}
 	}
 }
@@ -877,6 +903,7 @@ func (s *Store) PreviewActiveEventBoundary(ms int64, isEnd bool) {
 	}
 	if changed {
 		s.Doc.BumpVersion()
+		s.publishPlaybackDoc()
 		s.DocVersion.Update(func(v int) int { return v + 1 })
 	}
 }
@@ -1011,6 +1038,10 @@ func (s *Store) AuditionSnippet(mode string) {
 
 // ApplyNativeFX applies the live FX Inspector settings to all selected subtitle lines.
 func (s *Store) ApplyNativeFX(kind string) {
+	if kind == "sushi" {
+		s.chooseReferenceAudio()
+		return
+	}
 	s.FlushActiveEdit()
 	id := s.SelectedID.Peek()
 	sel := s.ActiveTargetIDs()
@@ -1047,10 +1078,6 @@ func (s *Store) ApplyNativeFX(kind string) {
 		case "snapkf":
 			n := fx.SnapToKeyframes(d, s.Video.Meta().KeyframesMS, 250)
 			msg = fmt.Sprintf("ShiftCut 关键帧吸附完成：对齐 %d 处边界", n)
-		case "sushi":
-			shift, conf := fx.ComputeAudioShiftMS(s.Audio.Samples, s.Audio.Samples, s.Audio.SampleRate, 2.0)
-			fx.ShiftDocument(d, shift)
-			msg = fmt.Sprintf("Sushi 声纹对轴完成：偏移 %+dms (置信度 %.0f%%)", shift, conf*100)
 		case "fonts":
 			usages := fx.AnalyzeFonts(d)
 			missing := 0
@@ -1116,17 +1143,36 @@ func (s *Store) CurrentPGOptions(autoFix bool) pgs.EncodeOptions {
 	return opt
 }
 
+func (s *Store) setMasteringReport(sets []pgs.DisplaySet, rep *pgs.VerifyReport, opt pgs.EncodeOptions) {
+	s.reportRevision = s.Doc.Version
+	s.reportOptions = opt
+	s.reportMode = s.Renderer.FilterMode()
+	s.SUPDisplaySets = sets
+	s.SUPInspectSummary.Set("拖入外部 .sup 文件可独立检查母版")
+	s.SUPReport.Set(rep)
+	s.SUPAutoFixed.Set(opt.AutoFix && rep != nil && rep.Passed)
+}
+
+func (s *Store) InvalidateMasteringOptions() {
+	if s.SUPReport.Peek() != nil && (s.reportOptions != s.CurrentPGOptions(s.reportOptions.AutoFix) || s.reportMode != s.Renderer.FilterMode()) {
+		s.SUPReport.Set(nil)
+		s.SUPDisplaySets = nil
+		s.SUPAutoFixed.Set(false)
+	}
+}
+
 // RunScenaristCheck executes the full streaming PGS encoder + Virtual Scenarist Verifier.
 func (s *Store) RunScenaristCheck(autoFix bool) {
+	s.FlushActiveEdit()
+	s.SUPReport.Set(nil)
+	s.SUPDisplaySets = nil
 	opt := s.CurrentPGOptions(autoFix)
 	sets, rep, err := pgs.EncodeDocument(s.Doc, s.Renderer, pgs.FastGoQuantizer{}, opt)
 	if err != nil {
 		s.Notify("大金校验失败: " + err.Error())
 		return
 	}
-	s.SUPDisplaySets = sets
-	s.SUPReport.Set(rep)
-	s.SUPAutoFixed.Set(autoFix && rep.Passed)
+	s.setMasteringReport(sets, rep, opt)
 	s.RefreshDerived()
 	if rep.Passed {
 		s.Notify(fmt.Sprintf("✓ 虚拟大金体检 PASS：%d DisplaySets，峰值 %d kbps，可直接导出 PES+MUI / SUP", rep.DisplaySetCount, rep.PeakBitrateKbps))
@@ -1137,104 +1183,99 @@ func (s *Store) RunScenaristCheck(autoFix bool) {
 
 // ExportScenaristBundle writes .sup + .pes + .mui to outDir.
 func (s *Store) ExportScenaristBundle(outDir string) error {
-	if len(s.SUPDisplaySets) == 0 {
-		s.RunScenaristCheck(true)
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return err
-	}
 	base := strings.TrimSuffix(filepath.Base(s.ProjectTitle.Peek()), filepath.Ext(s.ProjectTitle.Peek()))
 	if base == "" {
 		base = "subforge_out"
 	}
-	supPath := filepath.Join(outDir, base+".sup")
-	pesPath := filepath.Join(outDir, base+".pes")
-	muiPath := filepath.Join(outDir, base+".mui")
-
-	supF, err := os.Create(supPath)
-	if err != nil {
-		return err
-	}
-	defer supF.Close()
-	if err := pgs.WriteSUP(supF, s.SUPDisplaySets); err != nil {
-		return err
-	}
-
-	pesF, err := os.Create(pesPath)
-	if err != nil {
-		return err
-	}
-	defer pesF.Close()
-	muiF, err := os.Create(muiPath)
-	if err != nil {
-		return err
-	}
-	defer muiF.Close()
-	if err := pgs.WritePESAndMUI(pesF, muiF, s.SUPDisplaySets, s.CurrentPGOptions(s.SUPAutoFixed.Peek())); err != nil {
-		return err
-	}
-
-	s.Notify(fmt.Sprintf("✓ 已导出大金母版至 %s (.sup / .pes / .mui)", outDir))
-	return nil
+	_, err := s.ExportSingleSUPFile(filepath.Join(outDir, base+".sup"), true)
+	return err
 }
 
-// RefreshASROptimalProfile recomputes the optimal inference recipe whenever the user changes model or accelerator.
-func (s *Store) RefreshASROptimalProfile() asr.InferenceConfig {
-	cfg := asr.OptimalInferenceConfig(s.ASRModelID.Peek(), asr.AccelDevice(s.ASRDevice.Peek()), 0)
-	s.ASROptimalInfo.Set(cfg.Summary())
-	s.ASRForcedAligner.Set(cfg.UseForcedAligner)
-	s.ASRSingingMode.Set(cfg.EnableSingingMode)
-	return cfg
+func (s *Store) realAudio() *media.AudioTrack {
+	if s.Audio == nil || s.Audio == s.demoAudio || len(s.Audio.Samples) == 0 {
+		return nil
+	}
+	return s.Audio
 }
 
-// RunLocalASR runs VAD + local ASR (with auto-tuned Qwen3-ASR optimal inference config) and fills ASRSegments.
+func (s *Store) CancelASR() {
+	if !s.ASRRunning.Peek() {
+		return
+	}
+	if s.asrCancel != nil {
+		s.asrCancel()
+		s.asrCancel = nil
+	}
+	s.ASRRunning.Set(false)
+	s.ASRStage.Set("已停止")
+}
+
 func (s *Store) RunLocalASR() {
 	if s.ASRRunning.Peek() {
 		return
 	}
-	s.ASRRunning.Set(true)
-	cfg := asr.OptimalInferenceConfig(s.ASRModelID.Peek(), asr.AccelDevice(s.ASRDevice.Peek()), 0)
-	cfg.UseForcedAligner = s.ASRForcedAligner.Peek()
-	cfg.EnableSingingMode = s.ASRSingingMode.Peek()
-	s.ASROptimalInfo.Set(cfg.Summary())
-
-	opt := asr.TranscribeOptions{
-		ModelID:          s.ASRModelID.Peek(),
-		Device:           asr.AccelDevice(s.ASRDevice.Peek()),
-		EnableVAD:        s.ASRVAD.Peek(),
-		EnableDiarize:    s.ASRDiarize.Peek(),
-		WordTimestamps:   s.ASRKaraoke.Peek(),
-		UseForcedAligner: s.ASRForcedAligner.Peek(),
-		SingingMode:      s.ASRSingingMode.Peek(),
-		Prompt:           s.ASRContextPrompt.Peek(),
-		LocalEndpoint:    strings.TrimSpace(s.ASRLocalEndpoint.Peek()),
-		SnapKeyframesMS:  s.Video.Meta().KeyframesMS,
-		TargetStyle:      "ASR_Track",
-		Config:           &cfg,
-	}
-	segs, err := s.ASR.Transcribe(context.Background(), s.Audio.Samples, s.Audio.SampleRate, opt, func(stage string, pct float64) {
-		s.ASRStage.Set(stage)
-		s.ASRProgress.Set(pct)
-	})
-	s.ASRRunning.Set(false)
-	if err != nil {
-		s.Notify("本地 ASR 失败: " + err.Error())
+	track := s.realAudio()
+	if track == nil {
+		s.ASRStage.Set("请先打开含音轨的视频")
+		s.Notify(s.ASRStage.Peek())
 		return
 	}
-	s.ASRSegments.Set(segs)
-	s.Notify(fmt.Sprintf("✓ 本地 ASR (%s) 完成：检出 %d 条对白，已应用最优推理配置", opt.ModelID, len(segs)))
+	ctx, cancel := context.WithCancel(context.Background())
+	s.asrCancel = cancel
+	s.ASRRunning.Set(true)
+	s.ASRProgress.Set(0)
+	s.ASRSegments.Set(nil)
+	s.ASRStage.Set("正在分析音轨")
+	doc := s.Doc
+	opt := asr.TranscribeOptions{ModelID: s.ASRModelID.Peek(), Device: asr.DeviceCPU, EnableVAD: s.ASRVAD.Peek(), EnableDiarize: s.ASRDiarize.Peek(), WordTimestamps: s.ASRKaraoke.Peek(), Prompt: s.ASRContextPrompt.Peek(), LocalEndpoint: strings.TrimSpace(s.ASRLocalEndpoint.Peek()), TargetStyle: "ASR_Track"}
+	active := func() bool { return ctx.Err() == nil && s.Doc == doc && s.Audio == track }
+	go func() {
+		segs, err := s.ASR.Transcribe(ctx, track.Samples, track.SampleRate, opt, func(stage string, pct float64) {
+			s.DispatchUI(func() {
+				if active() {
+					s.ASRStage.Set(stage)
+					s.ASRProgress.Set(pct)
+				}
+			})
+		})
+		s.DispatchUI(func() {
+			if !active() {
+				return
+			}
+			cancel()
+			s.asrCancel = nil
+			s.ASRRunning.Set(false)
+			if err != nil {
+				s.ASRStage.Set("识别失败")
+				s.Notify(err.Error())
+				return
+			}
+			s.ASRSegments.Set(segs)
+			s.Notify(fmt.Sprintf("识别完成 · %d 段", len(segs)))
+		})
+	}()
 }
 
 // CommitASRToDocument appends reviewed ASR segments as a new editable track in the ASS Document.
 func (s *Store) CommitASRToDocument() int {
+	s.FlushActiveEdit()
 	segs := s.ASRSegments.Peek()
+	for _, seg := range segs {
+		if strings.TrimSpace(seg.Text) == "" {
+			s.Notify("请补全空白转写片段")
+			return 0
+		}
+	}
 	if len(segs) == 0 {
 		return 0
 	}
 	opt := asr.TranscribeOptions{
-		WordTimestamps:  s.ASRKaraoke.Peek(),
-		SnapKeyframesMS: s.Video.Meta().KeyframesMS,
-		TargetStyle:     "ASR_Track",
+		WordTimestamps: s.ASRKaraoke.Peek(),
+
+		TargetStyle: "ASR_Track",
+	}
+	if s.ASRKeyframe.Peek() {
+		opt.SnapKeyframesMS = s.Video.Meta().KeyframesMS
 	}
 	newEvents := asr.BuildASSEvents(segs, opt)
 	_ = s.History.Commit(s.Doc, "导入本地 ASR 字幕轨", func(d *ass.Document) error {
@@ -1255,6 +1296,8 @@ func (s *Store) CommitASRToDocument() int {
 		return nil
 	})
 	s.ASRSegments.Set(nil)
+	s.SelectedSet.Replace(newEvents[0].ID)
+	s.SelectEvent(newEvents[0].ID)
 	s.RefreshDerived()
 	s.ActiveTab.Set(0)
 	s.Notify(fmt.Sprintf("✓ 已写入 %d 条 ASR 字幕至独立轨道 ASR_Track", len(newEvents)))
@@ -1263,17 +1306,31 @@ func (s *Store) CommitASRToDocument() int {
 
 // RunLuaMacro executes the currently selected Lua Automation 4 macro inside an undoable transaction.
 func (s *Store) RunLuaMacro() {
-	var count int
-	_ = s.History.Commit(s.Doc, "执行 Lua Automation 4 宏", func(d *ass.Document) error {
-		count = s.Lua.RunKaraTemplater(d, s.LuaBlurParam.Peek(), "#38BDF8")
-		return nil
+	s.FlushActiveEdit()
+	var ids []uint64
+	selected := s.ActiveTargetIDs()
+	for _, ev := range s.Doc.Events {
+		if selected[ev.ID] {
+			ids = append(ids, ev.ID)
+		}
+	}
+	var msg string
+	err := s.History.Commit(s.Doc, "执行字幕宏", func(d *ass.Document) error {
+		var runErr error
+		msg, runErr = s.Lua.RunSelected(d, ids, s.LuaSelectedIdx.Peek(), s.LuaModeParam.Peek(), s.LuaBlurParam.Peek())
+		return runErr
 	})
+	if err != nil {
+		s.Notify(err.Error())
+		return
+	}
 	s.LuaModalOpen.Set(false)
 	s.RefreshDerived()
 	if s.LuaBDCheck.Peek() {
-		s.RunScenaristCheck(false)
+		s.StartMastering("", false, false)
 	}
-	s.Notify(fmt.Sprintf("✓ Lua 宏执行完成：展开生成 %d 行特效并记录至 Undo 栈", count))
+	s.RefreshVideoFrame()
+	s.Notify(msg)
 }
 
 func (s *Store) CommandItems() []command.Item {
@@ -1281,56 +1338,56 @@ func (s *Store) CommandItems() []command.Item {
 		{ID: "tab:timing", Title: "切换至：1. 打轴工作台 (Timing Studio)", Detail: "视频帧 + 波形/语谱图 + 虚拟化字幕表", Keywords: "timing 轴 波形"},
 		{ID: "tab:typeset", Title: "切换至：2. 排版与原生 FX 工坊", Detail: "四角透视 + 矢量蒙版 + 吸管取色 + 一键特效", Keywords: "typeset fx 特效 排版 吸管"},
 		{ID: "tab:mastering", Title: "切换至：3. 大金 SUP 母版工坊", Detail: "Scenarist BD/UHD 校验 + PES+MUI / SUP 导出", Keywords: "sup pgs 大金 scenarist 过水"},
-		{ID: "tab:asr", Title: "切换至：4. 本地 ASR 转写与 AI 枢纽", Detail: "Qwen3-ASR 最优配方 + 26 工具 MCP Server", Keywords: "asr ai qwen whisper 语音 mcp"},
-		{ID: "file:open_video", Title: "📂 打开本地视频片源…", Detail: "弹出系统文件选择框加载 MKV / MP4 / M2TS 原生硬件解码", Keywords: "open video 打开 视频 片源"},
-		{ID: "file:open_sub", Title: "📄 打开本地字幕文件…", Detail: "弹出系统文件选择框导入 ASS / SRT / VTT / LRC / SUP", Keywords: "open subtitle 打开 字幕 导入"},
-		{ID: "modal:batch_export", Title: "🚀 一键多格式/多分辨率/多样式批量导出 (Ctrl+Shift+E)", Detail: "720p / 1080p / 4K · ASS / SUP / 恒定16:9 SRT · SDR/HDR10 · 简/繁", Keywords: "batch export 批量 导出 720p 1080p 4k srt sup"},
-		{ID: "modal:video_pad", Title: "🎞 视频上下加黑边 (16:9 / 16:10 / 4:3 / 手动微调 · Ctrl+L)", Detail: "为 2.39:1 等窄画面片源补齐上下黑边，让字幕稳落黑边区", Keywords: "letterbox pad black bar 黑边 16:9 16:10 比例 窄视频"},
-		{ID: "pgs:export_sup", Title: "💿 直接导出 Blu-ray .sup 字幕… (Ctrl+Shift+S)", Detail: "弹出保存对话框 · 内置 TrueType 渲染 + 大金过水自动校验", Keywords: "sup pgs 导出 蓝光 图形字幕"},
+		{ID: "tab:asr", Title: "切换至：4. 本地 ASR 转写与 AI 枢纽", Detail: "离线语音识别与 MCP 协作", Keywords: "asr ai qwen whisper 语音 mcp"},
+		{ID: "file:open_video", Title: "打开本地视频片源…", Detail: "弹出系统文件选择框加载 MKV / MP4 / M2TS 原生硬件解码", Keywords: "open video 打开 视频 片源"},
+		{ID: "file:open_sub", Title: "打开本地字幕文件…", Detail: "弹出系统文件选择框导入 ASS / SRT / VTT / LRC / SUP", Keywords: "open subtitle 打开 字幕 导入"},
+		{ID: "modal:batch_export", Title: "一键多格式/多分辨率/多样式批量导出 (Ctrl+Shift+E)", Detail: "720p / 1080p / 4K · ASS / SUP / 恒定16:9 SRT · SDR/HDR10 · 简/繁", Keywords: "batch export 批量 导出 720p 1080p 4k srt sup"},
+		{ID: "modal:video_pad", Title: "视频上下加黑边 (16:9 / 16:10 / 4:3 / 手动微调 · Ctrl+L)", Detail: "为 2.39:1 等窄画面片源补齐上下黑边，让字幕稳落黑边区", Keywords: "letterbox pad black bar 黑边 16:9 16:10 比例 窄视频"},
+		{ID: "pgs:export_sup", Title: "直接导出 Blu-ray .sup 字幕… (Ctrl+Shift+S)", Detail: "弹出保存对话框 · 内置 TrueType 渲染 + 大金过水自动校验", Keywords: "sup pgs 导出 蓝光 图形字幕"},
 		{ID: "zh:s2t", Title: "🈶 简体 → 繁体中文转换", Detail: "内置两岸词表转换 · 自动保护所有 ASS {...} 特效标签", Keywords: "s2t 简体 繁体 转换 繁化"},
 		{ID: "zh:t2s", Title: "🈶 繁体 → 简体中文转换", Detail: "内置两岸词表转换 · 自动保护所有 ASS {...} 特效标签", Keywords: "t2s 繁体 简体 转换 简化"},
-		{ID: "fx:collect_fonts", Title: "📦 收集并打包工程字体 (Font Collector)", Detail: "导出真实 TTF/OTF/TTC 字体包与 fonts_manifest.txt 至 exports/fonts_pack", Keywords: "font collector 字体 打包 收集"},
-		{ID: "modal:bilingual", Title: "🌐 中英/双语自动识别、自动对齐与合并", Detail: "导入/粘贴第二语种或自动合并当前工程 · 自动补偿漂移 · 1:N 匹配", Keywords: "bilingual merge align 双语 合并 对齐 中英 中日"},
-		{ID: "modal:polish", Title: "✍️ 智能断句、中文对话去标点与字幕圈实用小工具", Detail: "逗号句号改空格 · 盘古之白 · 去除 SDH · 双人破折号 · 智能语义折行/拆条", Keywords: "polish punct break 断句 标点 空格 sdh 盘古"},
-		{ID: "polish:punct_space", Title: "🧹 一键中文对白去标点改空格", Detail: "行中逗号/句号改空格、去行尾句号，自动保护时间/小数与问号叹号", Keywords: "punct space 标点 空格 逗号 句号"},
-		{ID: "polish:autobreak", Title: "📐 一键智能语义自动断句 (\\N)", Detail: "按中文 16 字 / 英文 42 字符智能平衡断行，不劈裂英文词", Keywords: "break wrap 断句 断行 折行"},
+		{ID: "fx:collect_fonts", Title: "收集并打包工程字体 (Font Collector)", Detail: "导出真实 TTF/OTF/TTC 字体包与 fonts_manifest.txt 至 exports/fonts_pack", Keywords: "font collector 字体 打包 收集"},
+		{ID: "modal:bilingual", Title: "中英/双语自动识别、自动对齐与合并", Detail: "导入/粘贴第二语种或自动合并当前工程 · 自动补偿漂移 · 1:N 匹配", Keywords: "bilingual merge align 双语 合并 对齐 中英 中日"},
+		{ID: "modal:polish", Title: "智能断句、中文对话去标点与字幕圈实用小工具", Detail: "逗号句号改空格 · 盘古之白 · 去除 SDH · 双人破折号 · 智能语义折行/拆条", Keywords: "polish punct break 断句 标点 空格 sdh 盘古"},
+		{ID: "polish:punct_space", Title: "一键中文对白去标点改空格", Detail: "行中逗号/句号改空格、去行尾句号，自动保护时间/小数与问号叹号", Keywords: "punct space 标点 空格 逗号 句号"},
+		{ID: "polish:autobreak", Title: "一键智能语义自动断句 (\\N)", Detail: "按中文 16 字 / 英文 42 字符智能平衡断行，不劈裂英文词", Keywords: "break wrap 断句 断行 折行"},
 		{ID: "tpl:capture", Title: "⭐ 将当前选中多语种行保存为自定义模板", Detail: "自动识别中文/外语并保存标签与多语种预览文本", Keywords: "custom template 自定义 模板 语种"},
-		{ID: "tpl:add_lang_preview", Title: "🏷 将当前选中不同语种添加为自定义预览文本", Detail: "免应用预览区立刻改用你选中的真实多语种台词", Keywords: "custom text preview 预览 文本 语种"},
-		{ID: "range:hdr10", Title: "🌙 一键制作 HDR10 字幕 (203nit 压暗护眼 · BT.2020)", Detail: "所有样式与行内色标无损校准至 72% 亮度并同步 TV.2020", Keywords: "hdr hdr10 pq bt2020 压暗"},
-		{ID: "range:sdr", Title: "☀️ 一键提亮还原 SDR 字幕 (100% 纯白 · BT.709)", Detail: "适配 HDR 字幕提亮回 SDR 纯白微描边与亮土黄外语", Keywords: "sdr bt709 提亮 还原"},
-		{ID: "range:dual", Title: "📦 一键导出 HDR + SDR 双版本 ASS 字幕", Detail: "同时生成 _SDR_BT709.ass 与 _HDR_BT2020.ass 至 exports/", Keywords: "dual 双版 hdr sdr export 导出"},
-		{ID: "preset:zh_en", Title: "🎨 套用「上中下英」双语样式预设", Detail: "主中文纯白微描边居上 · 英文亮土黄 #F2C96B 居下 · 含花字/歌词/卡拉OK样式", Keywords: "上中下英 双语 preset 样式"},
-		{ID: "preset:zh_ja", Title: "🎨 套用「上中下日」双语样式预设", Detail: "主中文纯白微描边居上 · 日文亮土黄 #F2C96B 居下 · 适配番剧日影", Keywords: "上中下日 双语 preset 样式"},
-		{ID: "preset:en_zh", Title: "🎨 套用「上英下中」双语样式预设", Detail: "英文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上英下中 双语 preset"},
-		{ID: "preset:ja_zh", Title: "🎨 套用「上日下中」双语样式预设", Detail: "日文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上日下中 双语 preset"},
-		{ID: "fansub:autofix", Title: "🩺 字幕圈规范一键体检修复", Detail: "修复 ScaledBorderAndShadow / YCbCr / \\fad 超时 / 软换行 / 括号异常", Keywords: "lint fix 规范 修复 体检"},
-		{ID: "mod:transpile", Title: "🔄 将 VSFilterMod 扩展标签转译为标准 libass 兼容", Detail: "展开 \\fsc→\\fscx\\fscy · 转换 \\1vc/\\moves4 以兼容 mpv/VLC", Keywords: "vsfiltermod mod libass 转译 兼容"},
+		{ID: "tpl:add_lang_preview", Title: "将当前选中不同语种添加为自定义预览文本", Detail: "免应用预览区立刻改用你选中的真实多语种台词", Keywords: "custom text preview 预览 文本 语种"},
+		{ID: "range:hdr10", Title: "一键制作 HDR10 字幕 (203nit 压暗护眼 · BT.2020)", Detail: "所有样式与行内色标无损校准至 72% 亮度并同步 TV.2020", Keywords: "hdr hdr10 pq bt2020 压暗"},
+		{ID: "range:sdr", Title: "一键提亮还原 SDR 字幕 (100% 纯白 · BT.709)", Detail: "适配 HDR 字幕提亮回 SDR 纯白微描边与亮土黄外语", Keywords: "sdr bt709 提亮 还原"},
+		{ID: "range:dual", Title: "一键导出 HDR + SDR 双版本 ASS 字幕", Detail: "同时生成 _SDR_BT709.ass 与 _HDR_BT2020.ass 至 exports/", Keywords: "dual 双版 hdr sdr export 导出"},
+		{ID: "preset:zh_en", Title: "套用「上中下英」双语样式预设", Detail: "主中文纯白微描边居上 · 英文亮土黄 #F2C96B 居下 · 含花字/歌词/卡拉OK样式", Keywords: "上中下英 双语 preset 样式"},
+		{ID: "preset:zh_ja", Title: "套用「上中下日」双语样式预设", Detail: "主中文纯白微描边居上 · 日文亮土黄 #F2C96B 居下 · 适配番剧日影", Keywords: "上中下日 双语 preset 样式"},
+		{ID: "preset:en_zh", Title: "套用「上英下中」双语样式预设", Detail: "英文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上英下中 双语 preset"},
+		{ID: "preset:ja_zh", Title: "套用「上日下中」双语样式预设", Detail: "日文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上日下中 双语 preset"},
+		{ID: "fansub:autofix", Title: "字幕圈规范一键体检修复", Detail: "修复 ScaledBorderAndShadow / YCbCr / \\fad 超时 / 软换行 / 括号异常", Keywords: "lint fix 规范 修复 体检"},
+		{ID: "mod:transpile", Title: "将 VSFilterMod 扩展标签转译为标准 libass 兼容", Detail: "展开 \\fsc→\\fscx\\fscy · 转换 \\1vc/\\moves4 以兼容 mpv/VLC", Keywords: "vsfiltermod mod libass 转译 兼容"},
 		{ID: "modal:io", Title: "字幕导入 / 导出与格式互转 (ASS ↔ SRT / VTT / LRC / TXT)", Detail: "自动识别 UTF-8/UTF-16 编码 · 支持粘贴转换与双语合并", Keywords: "import export convert ass srt vtt lrc 导入 导出 互转 转换"},
 		{ID: "edit:sort", Title: "按时间顺序重排全部字幕行", Detail: "按开始时间升序排列，避免播放器乱序闪烁", Keywords: "sort order 排序 时间"},
 		{ID: "modal:layout", Title: "界面布局定制 (切换预设 / 互换左右上下 / 隐藏面板)", Detail: "支持鼠标自由拖拽分隔线，自动保存个人布局习惯", Keywords: "layout 布局 拖拽 面板 习惯"},
 		{ID: "modal:shift", Title: "⏱ 批量偏移时间轴 (Shift Times · Ctrl+I)", Detail: "按毫秒或帧数偏移 · 仅起点/终点/全部 · 选中行之后", Keywords: "shift 偏移 时间 帧"},
-		{ID: "modal:tpp", Title: "⚡ Aegisub 时间轴后处理 (TPP: 前导/后延/桥接/关键帧)", Detail: "经典字幕组四步打轴收尾管线", Keywords: "tpp post processor 后处理 前导 关键帧"},
-		{ID: "modal:select", Title: "🎯 按条件批量选行 (Select Lines: 正则/时长/CPS)", Detail: "快速筛选闪现行、超速 CPS 行、指定样式或注释行", Keywords: "select 选行 筛选 正则 cps"},
-		{ID: "modal:trans", Title: "🌐 打开翻译助手 (Translation Assistant)", Detail: "逐行原文对照 · 保留特效标签 · 自动跳下一行", Keywords: "translate 翻译 助手 双语"},
-		{ID: "edit:join", Title: "🔗 合并当前多选字幕行 (Join Concatenate)", Detail: "用 \\N 合并所选多行并取起止并集", Keywords: "join merge 合并"},
+		{ID: "modal:tpp", Title: "Aegisub 时间轴后处理 (TPP: 前导/后延/桥接/关键帧)", Detail: "经典字幕组四步打轴收尾管线", Keywords: "tpp post processor 后处理 前导 关键帧"},
+		{ID: "modal:select", Title: "按条件批量选行 (Select Lines: 正则/时长/CPS)", Detail: "快速筛选闪现行、超速 CPS 行、指定样式或注释行", Keywords: "select 选行 筛选 正则 cps"},
+		{ID: "modal:trans", Title: "打开翻译助手 (Translation Assistant)", Detail: "逐行原文对照 · 保留特效标签 · 自动跳下一行", Keywords: "translate 翻译 助手 双语"},
+		{ID: "edit:join", Title: "合并当前多选字幕行 (Join Concatenate)", Detail: "用 \\N 合并所选多行并取起止并集", Keywords: "join merge 合并"},
 		{ID: "modal:style", Title: "打开 ASS 样式管理器 (Style Manager)", Detail: "字号/描边/阴影/BorderStyle=4/九宫格对齐", Keywords: "style 样式 字体 颜色"},
 		{ID: "modal:find", Title: "打开正则查找与作用域替换 (Ctrl+F)", Detail: "仅正文(保护标签) / 仅标签 / 全部", Keywords: "find replace 查找 替换 正则"},
 		{ID: "modal:script", Title: "脚本属性 (PlayRes/LayoutRes/色彩矩阵) & 两点线性对轴", Detail: "同步片源分辨率/矩阵 + PAL 比例拉伸对轴", Keywords: "script playres layoutres matrix retime 同步 属性 对轴"},
 		{ID: "modal:help", Title: "快捷键与鼠标手势速查表 (F1)", Detail: "Space 播放 · Ctrl+Enter 下一行 · Ctrl+[/] 设起止点", Keywords: "help shortcut 快捷键 帮助"},
 		{ID: "edit:split", Title: "✂ 按当前播放指针切分字幕行 (Ctrl+B)", Detail: "将当前行拆分为前后两行", Keywords: "split 切分 拆分"},
-		{ID: "edit:dup", Title: "📋 复制当前字幕行 (Ctrl+D)", Detail: "在下方克隆一行", Keywords: "duplicate 复制 克隆"},
-		{ID: "edit:comment", Title: "💬 切换所选行注释/对白状态 (Ctrl+/)", Detail: "Dialogue <-> Comment", Keywords: "comment 注释"},
-		{ID: "edit:fold", Title: "📁 折叠当前多选字幕行 (Line Folding)", Detail: "将多选行折叠为可展开分组", Keywords: "fold 折叠 分组"},
-		{ID: "edit:unfold", Title: "📂 展开全部已折叠字幕行", Detail: "显示全部行", Keywords: "unfold 展开"},
-		{ID: "edit:clean_ai", Title: "🧹 一键清理 0ms 幽灵行与 AI 碎轴", Detail: "移除 0ms 空行 · 合并微碎片 · 延长闪现行", Keywords: "clean ghost ai 清理 碎轴 幽灵"},
-		{ID: "video:sync", Title: "🔄 一键同步脚本分辨率与色彩矩阵至片源", Detail: "PlayRes / LayoutRes / YCbCr Matrix", Keywords: "sync 同步 分辨率 色彩"},
-		{ID: "video:snap_png", Title: "🖼 导出当前帧透明背景字幕 PNG (Aegisub 3.5)", Detail: "32-bit RGBA 透明字幕图写入 ./exports/", Keywords: "png snapshot 截图 透明"},
-		{ID: "pgs:autofix", Title: "⚡ 大金一键智能过水降级 (Auto-Fix)", Detail: "调色板动画 + 双窗优化 + 局部降帧", Keywords: "autofix 过水 降级"},
-		{ID: "pgs:export", Title: "📦 导出大金母版 (.pes + .mui + .sup)", Detail: "写入 ./exports/ 目录", Keywords: "export 导出 pes mui sup"},
-		{ID: "fx:sushi", Title: "🎧 运行 Sushi 声纹自动对轴 (TV → BD)", Detail: "音频互相关自动对齐字幕", Keywords: "sushi 声纹 对轴"},
-		{ID: "fx:fonts", Title: "🔤 运行 SFNT 字体缺字诊断 (assfonts)", Detail: "扫描全部样式与 \\fn 标签所需字形与豆腐块", Keywords: "font 字体 缺字"},
-		{ID: "fx:cleanup", Title: "🧹 一键清理冗余 ASS 标签 (ScriptCleanup)", Detail: "合并重复覆盖标签与空行", Keywords: "cleanup 清理"},
-		{ID: "lua:open", Title: "🧩 打开 Lua Automation 4 脚本引擎", Detail: "LuaJIT 2.1 + karaskel/Yutils + 安全沙箱", Keywords: "lua 脚本 宏"},
+		{ID: "edit:dup", Title: "复制当前字幕行 (Ctrl+D)", Detail: "在下方克隆一行", Keywords: "duplicate 复制 克隆"},
+		{ID: "edit:comment", Title: "切换所选行注释/对白状态 (Ctrl+/)", Detail: "Dialogue <-> Comment", Keywords: "comment 注释"},
+		{ID: "edit:fold", Title: "折叠当前多选字幕行 (Line Folding)", Detail: "将多选行折叠为可展开分组", Keywords: "fold 折叠 分组"},
+		{ID: "edit:unfold", Title: "展开全部已折叠字幕行", Detail: "显示全部行", Keywords: "unfold 展开"},
+		{ID: "edit:clean_ai", Title: "一键清理 0ms 幽灵行与 AI 碎轴", Detail: "移除 0ms 空行 · 合并微碎片 · 延长闪现行", Keywords: "clean ghost ai 清理 碎轴 幽灵"},
+		{ID: "video:sync", Title: "一键同步脚本分辨率与色彩矩阵至片源", Detail: "PlayRes / LayoutRes / YCbCr Matrix", Keywords: "sync 同步 分辨率 色彩"},
+		{ID: "video:snap_png", Title: "导出当前帧透明背景字幕 PNG (Aegisub 3.5)", Detail: "32-bit RGBA 透明字幕图写入 ./exports/", Keywords: "png snapshot 截图 透明"},
+		{ID: "pgs:autofix", Title: "大金一键智能过水降级 (Auto-Fix)", Detail: "调色板动画 + 双窗优化 + 局部降帧", Keywords: "autofix 过水 降级"},
+		{ID: "pgs:export", Title: "导出大金母版 (.pes + .mui + .sup)", Detail: "选择保存位置，重新编码并校验当前工程", Keywords: "export 导出 pes mui sup"},
+		{ID: "fx:sushi", Title: "运行 Sushi 声纹自动对轴 (TV → BD)", Detail: "音频互相关自动对齐字幕", Keywords: "sushi 声纹 对轴"},
+		{ID: "fx:fonts", Title: "运行 SFNT 字体缺字诊断 (assfonts)", Detail: "扫描全部样式与 \\fn 标签所需字形与豆腐块", Keywords: "font 字体 缺字"},
+		{ID: "fx:cleanup", Title: "一键清理冗余 ASS 标签 (ScriptCleanup)", Detail: "合并重复覆盖标签与空行", Keywords: "cleanup 清理"},
+		{ID: "lua:open", Title: "打开 Lua Automation 4 脚本引擎", Detail: "LuaJIT 2.1 + karaskel/Yutils + 安全沙箱", Keywords: "lua 脚本 宏"},
 		{ID: "edit:undo", Title: "↩ 撤销上一步操作 (Ctrl+Z)", Detail: "事务级回滚", Keywords: "undo 撤销"},
 		{ID: "edit:redo", Title: "↪ 重做操作 (Ctrl+Shift+Z)", Detail: "事务级重做", Keywords: "redo 重做"},
 	}
@@ -1438,11 +1495,9 @@ func (s *Store) ExecuteCommand(id string) {
 		_, _ = s.ExportTransparentSubPNG("exports")
 	case "pgs:autofix":
 		s.ActiveTab.Set(2)
-		s.RunScenaristCheck(true)
+		s.StartMastering("", false, true)
 	case "pgs:export":
-		if err := s.ExportScenaristBundle("exports"); err != nil {
-			s.Notify("导出失败: " + err.Error())
-		}
+		s.BrowseExportSUP(true)
 	case "fx:sushi":
 		s.ApplyNativeFX("sushi")
 	case "fx:fonts":
@@ -1479,4 +1534,3 @@ func qcStatusLabel(code string) string {
 		return code
 	}
 }
-

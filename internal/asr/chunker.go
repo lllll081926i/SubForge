@@ -21,6 +21,9 @@ type AudioChunk struct {
 // SplitAudioIntoChunks partitions long audio (> cfg.ChunkSec) into VAD-aligned slices
 // capped at cfg.ChunkSec so 1-2 hour movies transcribe concurrently without OOM or HTTP timeouts.
 func SplitAudioIntoChunks(pcm []float32, sampleRate int, cfg InferenceConfig) []AudioChunk {
+	return splitAudio(pcm, sampleRate, cfg, true)
+}
+func splitAudio(pcm []float32, sampleRate int, cfg InferenceConfig, vadEnabled bool) []AudioChunk {
 	if sampleRate <= 0 {
 		sampleRate = 16000
 	}
@@ -30,12 +33,16 @@ func SplitAudioIntoChunks(pcm []float32, sampleRate int, cfg InferenceConfig) []
 	}
 	totalMS := int64(len(pcm)) * 1000 / int64(sampleRate)
 	if totalMS <= maxChunkMS {
+		// 短音频保留原始时间原点，让服务端标注直接对应视频时间。
+		if vadEnabled && len(DetectSpeechSegments(pcm, sampleRate)) == 0 {
+			return nil
+		}
 		return []AudioChunk{{Index: 0, StartMS: 0, EndMS: totalMS, Samples: pcm}}
 	}
 
 	overlapMS := int64(cfg.OverlapSec * 1000)
 	if overlapMS < 500 || overlapMS >= maxChunkMS/2 {
-		overlapMS = 1500
+		overlapMS = min(1500, maxChunkMS/4)
 	}
 	var chunks []AudioChunk
 	appendBounded := func(startMS, endMS int64) {
@@ -53,7 +60,10 @@ func SplitAudioIntoChunks(pcm []float32, sampleRate int, cfg InferenceConfig) []
 		}
 	}
 
-	vad := DetectSpeechSegments(pcm, sampleRate)
+	var vad [][2]int64
+	if vadEnabled {
+		vad = DetectSpeechSegments(pcm, sampleRate)
+	}
 	if len(vad) > 0 {
 		curStart := max(int64(0), vad[0][0]-200)
 		curEnd := vad[0][1]
@@ -69,8 +79,7 @@ func SplitAudioIntoChunks(pcm []float32, sampleRate int, cfg InferenceConfig) []
 		appendBounded(curStart, min(totalMS, curEnd+200))
 	}
 
-	// Fallback: fixed overlapping window slicing if VAD returned nothing
-	if len(chunks) == 0 {
+	if !vadEnabled {
 		appendBounded(0, totalMS)
 	}
 	return chunks
@@ -93,8 +102,11 @@ func appendChunk(chunks []AudioChunk, pcm []float32, sr int, startMS, endMS int6
 // transcribeChunkedHTTP runs VAD-chunked concurrent inference against a local Qwen3-ASR / vLLM
 // OpenAI-compatible HTTP endpoint and stitches all global timestamps cleanly.
 func transcribeChunkedHTTP(ctx context.Context, endpoint string, pcm []float32, sampleRate int, opt TranscribeOptions, cfg InferenceConfig, onProgress func(stage string, pct float64)) ([]TranscriptSegment, error) {
-	chunks := SplitAudioIntoChunks(pcm, sampleRate, cfg)
-	if len(chunks) == 1 && chunks[0].StartMS == 0 {
+	chunks := splitAudio(pcm, sampleRate, cfg, opt.EnableVAD)
+	if len(chunks) == 0 {
+		return nil, ctx.Err()
+	}
+	if len(chunks) == 1 && chunks[0].StartMS == 0 && len(chunks[0].Samples) == len(pcm) {
 		return transcribeViaLocalHTTP(ctx, endpoint, pcm, sampleRate, opt, cfg)
 	}
 
@@ -169,6 +181,9 @@ func transcribeChunkedHTTP(ctx context.Context, endpoint string, pcm []float32, 
 		all = append(all, res.segs...)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Sort by global StartMS and deduplicate tiny overlap duplicates
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].StartMS == all[j].StartMS {

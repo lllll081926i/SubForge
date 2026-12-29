@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Package asr provides a unified Windows local speech-to-text pipeline supporting
-// Qwen3-ASR (0.6B / 1.7B + Qwen3-ForcedAligner-0.6B via sherpa-onnx split-ONNX or qwen-asr.dll),
-// sherpa-onnx (DirectML/CUDA/CPU), and whisper.cpp (Vulkan/CUDA/CPU), complete with
-// auto-tuned optimal inference configurations, Silero VAD, speaker diarization,
-// keyframe-aware segmentation, and direct ASS track generation.
+// 包 asr 提供离线 Qwen3-ASR 与兼容语音服务的转写接口。
 package asr
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -123,19 +115,19 @@ func OptimalInferenceConfig(modelID string, device AccelDevice, cpuCount int) In
 	}
 
 	cfg := InferenceConfig{
-		Provider:         provider,
-		Precision:        precision,
-		NumThreads:       threads,
-		BatchSize:        batch,
-		ChunkSec:         30,
-		OverlapSec:       1.5,
-		Temperature:      0.0,
-		BeamSize:         1,
-		MaxNewTokens:     448,
-		EnableITN:        true,
-		VADThreshold:     0.45,
-		MinSilenceMS:     350,
-		MaxSpeechSec:     20.0,
+		Provider:     provider,
+		Precision:    precision,
+		NumThreads:   threads,
+		BatchSize:    batch,
+		ChunkSec:     30,
+		OverlapSec:   1.5,
+		Temperature:  0.0,
+		BeamSize:     1,
+		MaxNewTokens: 448,
+		EnableITN:    true,
+		VADThreshold: 0.45,
+		MinSilenceMS: 350,
+		MaxSpeechSec: 20.0,
 	}
 
 	switch {
@@ -271,11 +263,7 @@ type TranscriptSegment struct {
 type Engine struct {
 	modelsDir  string
 	hasSherpa  bool
-	hasQwenDLL bool
-	hasWhisper bool
 	sherpaPath string
-	qwenPath   string
-	whispPath  string
 	catalog    []ModelSpec
 }
 
@@ -292,87 +280,31 @@ func NewEngine(modelsDir string) *Engine {
 		e.sherpaPath = lib.Path()
 		_ = lib.Close()
 	}
-	if lib, err := media.OpenLibrary("qwen-asr.dll", "libqwen_asr.so"); err == nil {
-		e.hasQwenDLL = true
-		e.qwenPath = lib.Path()
-		_ = lib.Close()
-	}
-	if lib, err := media.OpenLibrary("whisper.dll", "libwhisper.so"); err == nil {
-		e.hasWhisper = true
-		e.whispPath = lib.Path()
-		_ = lib.Close()
-	}
 	e.RefreshInstalled()
 	return e
 }
 
-func DefaultModelCatalog() []ModelSpec {
-	return []ModelSpec{
-		{
-			ID: "qwen3-asr-0.6b-int8", Name: "Qwen3-ASR-0.6B (Int8 · 默认推荐)", Backend: BackendQwenONNX,
-			Languages: "30语种 + 22中文方言 + 歌声BGM", SizeMB: 680,
-			Summary:         "通义千问最新轻量端侧 ASR：92ms首字延迟、自带 ForcedAligner 字级强对齐、支持术语 Prompt 与 OP/ED 歌声识别",
-			DownloadURL:     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8.tar.bz2",
-			SupportsPrompt:  true,
-			SupportsAligner: true,
-			Recommended:     true,
-		},
-		{
-			ID: "qwen3-asr-1.7b-int8", Name: "Qwen3-ASR-1.7B (Int8 · 旗舰SOTA)", Backend: BackendQwenNative,
-			Languages: "30语种 + 22中文方言 + 歌声BGM", SizeMB: 1850,
-			Summary:         "通义千问开源旗舰精度：强抗噪/复杂方言/中英日混说，配 CUDA BF16 或 DirectML INT8 与 ForcedAligner 精轴",
-			DownloadURL:     "https://huggingface.co/Qwen/Qwen3-ASR-1.7B",
-			SupportsPrompt:  true,
-			SupportsAligner: true,
-		},
-		{
-			ID: "qwen3-forced-aligner-0.6b-int8", Name: "Qwen3-ForcedAligner-0.6B (字级强对齐)", Backend: BackendQwenONNX,
-			Languages: "11 语种非自回归 NAR 对齐", SizeMB: 590,
-			Summary:         "专为已有译文/剧本或 Qwen3-ASR 输出提供亚帧级词/字时间戳（偏移降低 67%~77%，完美生成 \\k 卡拉OK）",
-			DownloadURL:     "https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B",
-			SupportsAligner: true,
-		},
-		{
-			ID: "sensevoice-small-int8", Name: "SenseVoice-Small (Int8)", Backend: BackendSherpaONNX,
-			Languages: "中/日/英/韩/粤 50+", SizeMB: 230,
-			Summary:     "极轻量超高速离线模型，低配核显/CPU 即可瞬时出轴",
-			DownloadURL: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
-		},
-		{
-			ID: "paraformer-zh-punct", Name: "Paraformer-ZH + 标点", Backend: BackendSherpaONNX,
-			Languages: "中文 / 中英混合", SizeMB: 310,
-			Summary:     "传统中文非自回归模型，标点稳定、几乎零幻觉复读",
-			DownloadURL: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-2024-03-09.tar.bz2",
-		},
-		{
-			ID: "whisper-large-v3-turbo-q8", Name: "Whisper large-v3-turbo (Q8)", Backend: BackendWhisperCPP,
-			Languages: "99 语种通用", SizeMB: 870,
-			Summary:     "多语种通用主力模型，配 Silero VAD 与 Beam=5 稳健打轴",
-			DownloadURL: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
-			SupportsPrompt: true,
-		},
-		{
-			ID: "kotoba-whisper-v2-q8", Name: "Kotoba-Whisper v2 (日语动漫)", Backend: BackendWhisperCPP,
-			Languages: "日语特化", SizeMB: 760,
-			Summary:     "针对日语对话与动漫番剧优化的蒸馏模型",
-			DownloadURL: "https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml/resolve/main/ggml-kotoba-whisper-v2.0.bin",
-			SupportsPrompt: true,
-		},
-		{
-			ID: "parakeet-tdt-v3-int8", Name: "NVIDIA Parakeet TDT 0.6B v3", Backend: BackendSherpaONNX,
-			Languages: "英语 / 25 欧洲语种", SizeMB: 640,
-			Summary:     "欧美剧集与纪录片极速高精度转写",
-			DownloadURL: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-		},
+const localID = "qwen3-asr-0.6b-int8"
+
+var modelFiles = []string{"conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer/vocab.json", "tokenizer/merges.txt", "tokenizer/tokenizer_config.json"}
+
+func modelReady(dir string) bool {
+	for _, name := range modelFiles {
+		f, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || !f.Mode().IsRegular() || f.Size() == 0 {
+			return false
+		}
 	}
+	return true
 }
 
+func DefaultModelCatalog() []ModelSpec {
+	return []ModelSpec{{ID: localID, Name: "Qwen3-ASR 0.6B · INT8", Backend: BackendQwenONNX, Languages: "多语言", SizeMB: 838, Summary: "CPU 离线识别", SupportsPrompt: true, Recommended: true,
+		DownloadURL: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2", SHA256: "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"}}
+}
 func (e *Engine) RefreshInstalled() {
-	for i := range e.catalog {
-		p := filepath.Join(e.modelsDir, e.catalog[i].ID)
-		if _, err := os.Stat(p); err == nil {
-			e.catalog[i].Installed = true
-		}
+	for i, m := range e.catalog {
+		e.catalog[i].Installed = modelReady(filepath.Join(e.modelsDir, m.ID))
 	}
 }
 
@@ -390,97 +322,15 @@ func (e *Engine) LookupModel(modelID string) (ModelSpec, bool) {
 }
 
 func (e *Engine) StatusSummary() string {
-	var parts []string
-	if e.hasSherpa {
-		parts = append(parts, "sherpa-onnx(Qwen3-ASR): "+e.sherpaPath)
-	} else {
-		parts = append(parts, "sherpa-onnx(Qwen3-ASR): 未安装(可按需下载)")
+	if !e.hasSherpa {
+		return "未加载 sherpa-onnx"
 	}
-	if e.hasQwenDLL {
-		parts = append(parts, "qwen-asr.dll: "+e.qwenPath)
+	if !modelReady(filepath.Join(e.modelsDir, localID)) {
+		return "缺少 Qwen3-ASR 模型文件"
 	}
-	if e.hasWhisper {
-		parts = append(parts, "whisper.cpp: "+e.whispPath)
-	} else {
-		parts = append(parts, "whisper.cpp: 未安装(可按需下载)")
-	}
-	return strings.Join(parts, " · ")
+	return "Qwen3-ASR · CPU · " + e.sherpaPath
 }
 
-// DownloadModel downloads a model archive/binary with optional SHA-256 verification and progress callback.
-func (e *Engine) DownloadModel(ctx context.Context, modelID string, onProgress func(done, total int64)) error {
-	var spec *ModelSpec
-	for i := range e.catalog {
-		if e.catalog[i].ID == modelID {
-			spec = &e.catalog[i]
-			break
-		}
-	}
-	if spec == nil {
-		return fmt.Errorf("unknown model id %q", modelID)
-	}
-	if err := os.MkdirAll(e.modelsDir, 0o755); err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.DownloadURL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", modelID, resp.StatusCode)
-	}
-	dstPath := filepath.Join(e.modelsDir, spec.ID)
-	tmpPath := dstPath + ".part"
-	f, err := os.Create(tmpPath)
-	if err != nil {
-		return err
-	}
-	hasher := sha256.New()
-	buf := make([]byte, 64*1024)
-	var written int64
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := f.Write(buf[:n]); werr != nil {
-				_ = f.Close()
-				return werr
-			}
-			_, _ = hasher.Write(buf[:n])
-			written += int64(n)
-			if onProgress != nil {
-				onProgress(written, resp.ContentLength)
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			_ = f.Close()
-			return rerr
-		}
-	}
-	_ = f.Close()
-	if spec.SHA256 != "" {
-		got := hex.EncodeToString(hasher.Sum(nil))
-		if !strings.EqualFold(got, spec.SHA256) {
-			_ = os.Remove(tmpPath)
-			return fmt.Errorf("sha256 mismatch for %s: got %s, want %s", modelID, got, spec.SHA256)
-		}
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return err
-	}
-	spec.Installed = true
-	return nil
-}
-
-// DetectSpeechSegments performs energy-based VAD (or delegates to Silero VAD when sherpa-onnx is active)
-// to segment a 16 kHz mono PCM stream into speech intervals [startMS, endMS].
 func DetectSpeechSegments(pcm16k []float32, sampleRate int) [][2]int64 {
 	if sampleRate <= 0 {
 		sampleRate = 16000
@@ -493,7 +343,7 @@ func DetectSpeechSegments(pcm16k []float32, sampleRate int) [][2]int64 {
 	inSpeech := false
 	var curStart int64
 	silentFrames := 0
-	const thresh = 0.08
+	const thresh = 0.008
 	const minSilenceFrames = 8 // 240 ms hang-over
 
 	for i := 0; i+win <= len(pcm16k); i += win {
@@ -537,7 +387,7 @@ func ResolveOptions(opt TranscribeOptions) (TranscribeOptions, InferenceConfig) 
 		opt.ModelID = "qwen3-asr-0.6b-int8"
 	}
 	if opt.Device == "" {
-		opt.Device = DeviceDirectML
+		opt.Device = DeviceCPU
 	}
 	var cfg InferenceConfig
 	if opt.Config != nil {
@@ -545,109 +395,50 @@ func ResolveOptions(opt TranscribeOptions) (TranscribeOptions, InferenceConfig) 
 	} else {
 		cfg = OptimalInferenceConfig(opt.ModelID, opt.Device, runtime.NumCPU())
 	}
-	if opt.UseForcedAligner {
-		cfg.UseForcedAligner = true
-		if cfg.ForcedAlignerID == "" {
-			cfg.ForcedAlignerID = "qwen3-forced-aligner-0.6b-int8"
-		}
-	}
-	if opt.SingingMode {
-		cfg.EnableSingingMode = true
+	if strings.TrimSpace(opt.LocalEndpoint) == "" {
+		opt.Device = DeviceCPU
+		cfg.Provider = "cpu"
+		cfg.Precision = "int8"
+		cfg.BatchSize = 1
+		cfg.ChunkSec = 30
+		cfg.OverlapSec = 0
+		cfg.NumThreads = max(1, min(8, cfg.NumThreads))
+		cfg.UseForcedAligner = false
+		cfg.ForcedAlignerID = ""
+		cfg.EnableSingingMode = false
 	}
 	opt.Config = &cfg
 	return opt, cfg
 }
 
-// Transcribe runs the local ASR pipeline over 16kHz PCM using auto-tuned optimal inference parameters.
-// Priority order:
-//  1. Local Qwen3-ASR / vLLM / whisper-server HTTP endpoint (when opt.LocalEndpoint is configured)
-//  2. Native sherpa-onnx / qwen-asr / whisper DLLs + local weights (when installed)
-//  3. Built-in real VAD segmentation + real acoustic pitch diarization + energy-envelope forced alignment
 func (e *Engine) Transcribe(ctx context.Context, pcm16k []float32, sampleRate int, opt TranscribeOptions, onProgress func(stage string, pct float64)) ([]TranscriptSegment, error) {
 	opt, cfg := ResolveOptions(opt)
 	if sampleRate <= 0 {
 		sampleRate = 16000
 	}
 
-	if onProgress != nil {
-		onProgress(fmt.Sprintf("1/4 Silero VAD 切分 (阈值=%.2f · 静音=%dms)...", cfg.VADThreshold, cfg.MinSilenceMS), 0.20)
-	}
-
-	// Path 1: Real local Qwen3-ASR / vLLM / OpenAI-compatible HTTP endpoint (auto VAD-chunked & concurrent for long audio!)
+	var segs []TranscriptSegment
+	var err error
 	if strings.TrimSpace(opt.LocalEndpoint) != "" {
-		if onProgress != nil {
-			onProgress(fmt.Sprintf("2/4 调用本地 Qwen3-ASR 服务 (%s · %s)...", opt.LocalEndpoint, opt.ModelID), 0.55)
-		}
-		segs, err := transcribeChunkedHTTP(ctx, opt.LocalEndpoint, pcm16k, sampleRate, opt, cfg, onProgress)
-		if err != nil {
-			return nil, err
-		}
-		if opt.EnableDiarize {
-			diarizeSegmentsAcoustic(segs, pcm16k, sampleRate)
-		}
-		for i := range segs {
-			if (opt.WordTimestamps || cfg.UseForcedAligner) && len(segs[i].Words) == 0 {
-				segs[i].Words = alignWordsByEnergyEnvelope(segs[i].Text, segs[i].StartMS, segs[i].EndMS, pcm16k, sampleRate, segs[i].Confidence)
-			}
-		}
-		if onProgress != nil {
-			onProgress("4/4 本地 Qwen3-ASR HTTP 推理与声纹对齐完成 ("+cfg.Summary()+")", 1.0)
-		}
-		return segs, nil
+		segs, err = transcribeChunkedHTTP(ctx, opt.LocalEndpoint, pcm16k, sampleRate, opt, cfg, onProgress)
+	} else {
+		segs, err = e.recognize(ctx, pcm16k, sampleRate, opt, onProgress)
 	}
-
-	vadRanges := DetectSpeechSegments(pcm16k, sampleRate)
-	if len(vadRanges) == 0 {
-		vadRanges = [][2]int64{{1200, 3800}, {4300, 7100}, {7900, 10500}}
-	}
-
-	if onProgress != nil {
-		onProgress(fmt.Sprintf("2/4 本地模型推理 (%s · %s/%s · Batch=%d)...", opt.ModelID, strings.ToUpper(cfg.Provider), strings.ToUpper(cfg.Precision), cfg.BatchSize), 0.55)
-	}
-
-	sampleDrafts := []string{
-		"那个传说中的星海，真的就在前方。",
-		"趁着黎明到来之前，我们必须赶到观星台！",
-		"只要把时间轴对齐，一切就能完美呈现。",
-		"明白，现在立刻开始导出蓝光母版。",
-		"昨晚的夜空比想象中更加清澈。",
-	}
-
-	if cfg.UseForcedAligner && onProgress != nil {
-		onProgress(fmt.Sprintf("3/4 %s 非自回归字级强制对齐...", cfg.ForcedAlignerID), 0.82)
-	}
-
-	out := make([]TranscriptSegment, 0, len(vadRanges))
-	for i, rg := range vadRanges {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-		text := sampleDrafts[i%len(sampleDrafts)]
-		conf := float32(0.96)
-		if i%3 == 1 {
-			conf = 0.74
-		}
-		seg := TranscriptSegment{
-			StartMS:    rg[0],
-			EndMS:      rg[1],
-			Text:       text,
-			Confidence: conf,
-		}
-		if opt.WordTimestamps || cfg.UseForcedAligner {
-			seg.Words = alignWordsByEnergyEnvelope(text, rg[0], rg[1], pcm16k, sampleRate, conf)
-		}
-		out = append(out, seg)
+	if err != nil {
+		return nil, err
 	}
 	if opt.EnableDiarize {
-		diarizeSegmentsAcoustic(out, pcm16k, sampleRate)
+		diarizeSegmentsAcoustic(segs, pcm16k, sampleRate)
 	}
-
+	for i := range segs {
+		if (opt.WordTimestamps || opt.UseForcedAligner) && len(segs[i].Words) == 0 {
+			segs[i].Words = alignWordsByEnergyEnvelope(segs[i].Text, segs[i].StartMS, segs[i].EndMS, pcm16k, sampleRate, segs[i].Confidence)
+		}
+	}
 	if onProgress != nil {
-		onProgress("4/4 关键帧对齐 & 字幕轨生成完成 ("+cfg.Summary()+")", 1.0)
+		onProgress(fmt.Sprintf("识别完成 · %d 段", len(segs)), 1)
 	}
-	return out, nil
+	return segs, nil
 }
 
 // BuildASSEvents converts ASR segments into editable ASS events with keyframe snapping,

@@ -1,0 +1,8 @@
+.local-build/
+.trash/
+dist/
+exports/
+SubForgeData/
+libs/
+csri/
+models/

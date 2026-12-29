@@ -14,11 +14,11 @@ import (
 // Blu-ray HDMV PG Decoder Model constants (BD-ROM Part 3 / US20090185789A1 / US7620297B2).
 const (
 	ClockRate90kHz              = 90000
-	MaxCodedDataBufferBytes     = 1048576   // 1 MiB Coded Data Buffer
-	MaxDecodedObjectBufferBytes = 4194304   // 4 MiB Decoded Object Buffer (8-bit indexed pixels)
-	MaxInputRateBps             = 16000000  // Rx = 16 Mbps max PG stream input rate
-	DecodeRatePixelsPerSec      = 16000000  // Rd = 128 Mbps = 16M 8-bit pixels/sec
-	DrawRatePixelsPerSec        = 32000000  // Rc = 256 Mbps = 32M 8-bit pixels/sec
+	MaxCodedDataBufferBytes     = 1048576  // 1 MiB Coded Data Buffer
+	MaxDecodedObjectBufferBytes = 4194304  // 4 MiB Decoded Object Buffer (8-bit indexed pixels)
+	MaxInputRateBps             = 16000000 // Rx = 16 Mbps max PG stream input rate
+	DecodeRatePixelsPerSec      = 16000000 // Rd = 128 Mbps = 16M 8-bit pixels/sec
+	DrawRatePixelsPerSec        = 32000000 // Rc = 256 Mbps = 32M 8-bit pixels/sec
 	MaxWindowsPerEpoch          = 2
 	MaxObjectsPerComposition    = 2
 	TransparentPaletteID        = 0xFF
@@ -226,7 +226,6 @@ type EncodeOptions struct {
 	AutoFix         bool    // Automatically degrade over-budget intervals
 	RedrawPeriodSec float64 // Periodic Acquisition Point refresh for chapter seeks
 	PESOffsetTC     string  // e.g. "01:00:00:00"
-	MinEventFrames  int     // Prune ghost slices shorter than N frames (default 2)
 	Dither          bool    // Bounded Floyd-Steinberg error diffusion on opaque/semi-transparent pixels
 	PerceptualOklab bool    // Use OkLab perceptual color distance during palette mapping
 }
@@ -248,7 +247,6 @@ func DefaultScenaristDirectOptions() EncodeOptions {
 		AutoFix:         false,
 		RedrawPeriodSec: 0,
 		PESOffsetTC:     "01:00:00:00",
-		MinEventFrames:  2,
 		PerceptualOklab: true,
 	}
 }

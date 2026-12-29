@@ -50,6 +50,7 @@ type RenderedFrame struct {
 	RGBA       []byte // Full canvas Width*Height*4 RGBA
 	EventIDs   []uint64
 	FadeOnly   bool
+	alphaSum   uint64
 }
 
 // FrameRenderer renders an ASS document at a given millisecond timestamp into a full-canvas RGBA image.
@@ -57,33 +58,39 @@ type FrameRenderer interface {
 	RenderCanvasRGBA(doc *ass.Document, ms int64, width, height int) ([]byte, error)
 }
 
+// 首个不早于目标毫秒的帧，起止均使用半开区间。
+func firstFrame(f FrameRate, ms int64) int64 {
+	if ms <= 0 {
+		return 0
+	}
+	den := 1000 * f.Den
+	return (ms*f.Num + den - 1) / den
+}
+
+func frameTime(f FrameRate, idx int64) int64 { return idx * 1000 * f.Den / f.Num }
+
 // SampleTimeline computes the minimal set of video-frame-aligned timestamps needed to render doc.
 // Static lines sample only at start/end; \fad(in,out) lines sample ONLY during active fade ramps + 1 plateau frame;
 // continuous animations (\move/\t/\k) sample per video frame.
 func SampleTimeline(doc *ass.Document, opt EncodeOptions) []int64 {
 	fps := opt.FrameRate
 	frameSet := make(map[int64]struct{})
-	minFrames := opt.MinEventFrames
-	if minFrames <= 0 {
-		minFrames = 2
-	}
-
 	for _, ev := range doc.Events {
 		if ev.IsComment || ev.EndMS <= ev.StartMS {
 			continue
 		}
-		sf := fps.MSToFrame(ev.StartMS)
-		ef := fps.MSToFrame(ev.EndMS)
-		if ef-sf < int64(minFrames) {
-			continue // Prune 1-frame ghost slices that trip Scenarist
+		sf := firstFrame(fps, ev.StartMS)
+		ef := firstFrame(fps, ev.EndMS)
+		if ef <= sf {
+			continue
 		}
 		if ass.HasFadeOnlyAnimation(ev.RawText) {
 			if fadeInMS, fadeOutMS, ok := parseSimpleFadMS(ev.RawText); ok {
-				inEndF := fps.MSToFrame(ev.StartMS + fadeInMS)
+				inEndF := firstFrame(fps, ev.StartMS+fadeInMS)
 				if inEndF > ef {
 					inEndF = ef
 				}
-				outStartF := fps.MSToFrame(ev.EndMS - fadeOutMS)
+				outStartF := firstFrame(fps, ev.EndMS-fadeOutMS)
 				if outStartF < sf {
 					outStartF = sf
 				}
@@ -162,13 +169,18 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 
 	sampleFrames := SampleTimeline(doc, opt)
 	if len(sampleFrames) == 0 {
-		return nil, &VerifyReport{Passed: true}, nil
+		return nil, nil, fmt.Errorf("没有可编码的字幕")
 	}
 
 	var rendered []RenderedFrame
+	epochCache := make(map[int64]*cachedEpochPayload)
+	visible := map[uint64]bool{}
+	if opt.AutoFix {
+		opt.ForbidIndexZero = true
+	}
 	for i := 0; i < len(sampleFrames); i++ {
 		f := sampleFrames[i]
-		ms := int64(math.Round(float64(f) * 1000.0 * float64(opt.FrameRate.Den) / float64(opt.FrameRate.Num)))
+		ms := frameTime(opt.FrameRate, f)
 		activeIDs, fadeOnly := activeEventsAt(doc, ms)
 		if len(activeIDs) == 0 {
 			continue
@@ -181,16 +193,36 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 		if err != nil {
 			return nil, nil, fmt.Errorf("render frame %d (%dms): %w", f, ms, err)
 		}
-		rendered = append(rendered, RenderedFrame{
-			StartFrame: f,
-			EndFrame:   endF,
-			RGBA:       rgba,
-			EventIDs:   activeIDs,
-			FadeOnly:   fadeOnly,
-		})
+		rf := RenderedFrame{StartFrame: f, EndFrame: endF, RGBA: rgba, EventIDs: activeIDs, FadeOnly: fadeOnly}
+		if len(rgba) != opt.CanvasWidth*opt.CanvasHeight*4 {
+			return nil, nil, fmt.Errorf("第 %d 帧尺寸不匹配", f)
+		}
+		// 逐帧压缩，仅保留调色板、透明度总和及 RLE。
+		payload, err := encodeFramePayload(rf, quant, opt)
+		if err != nil {
+			return nil, nil, err
+		}
+		if payload.empty {
+			continue
+		}
+		if fadeOnly {
+			rf.alphaSum = totalAlphaSum(rgba)
+		}
+		for _, id := range activeIDs {
+			visible[id] = true
+		}
+		rf.RGBA = nil
+		epochCache[f] = payload
+		rendered = append(rendered, rf)
 	}
-
-	epochCache := make(map[int64]*cachedEpochPayload, len(rendered))
+	for _, ev := range doc.Events {
+		if !ev.IsComment && ev.EndMS > ev.StartMS && strings.TrimSpace(ev.RawText) != "" && !visible[ev.ID] {
+			return nil, nil, fmt.Errorf("第 %d 行没有可见帧，请检查时间和样式", ev.ID)
+		}
+	}
+	if len(rendered) == 0 {
+		return nil, nil, fmt.Errorf("字幕没有可见画面")
+	}
 	sets, err := buildDisplaySetsCached(rendered, quant, opt, epochCache)
 	if err != nil {
 		return nil, nil, err
@@ -203,10 +235,6 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 		optFixed := opt
 		optFixed.PaletteAnim = true
 		optFixed.ForbidIndexZero = true
-		// Only invalidate cache if ForbidIndexZero changed
-		if !opt.ForbidIndexZero {
-			clear(epochCache)
-		}
 		for pass := 0; pass < 4 && !report.Passed; pass++ {
 			degraded := autoDegradeRendered(curFrames, report, optFixed)
 			if len(degraded) == len(curFrames) && pass > 0 {
@@ -222,6 +250,19 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 		}
 	}
 
+	if checker, ok := renderer.(interface {
+		GlyphWarnings(*ass.Document) map[uint64]string
+	}); ok {
+		warnings := checker.GlyphWarnings(doc)
+		for _, ev := range doc.Events {
+			if msg := warnings[ev.ID]; msg != "" {
+				report.Issues = append(report.Issues, ComplianceIssue{
+					Severity: DiagWarning, Code: "FONT_GLYPH", EventIDs: []uint64{ev.ID},
+					Message: msg, Suggestion: "请嵌入覆盖该字符的字体，并复核字幕画面。",
+				})
+			}
+		}
+	}
 	return sets, report, nil
 }
 
@@ -258,18 +299,18 @@ func autoDegradeRendered(frames []RenderedFrame, report *VerifyReport, opt Encod
 	if len(overloaded) == 0 {
 		return frames
 	}
-	var out []RenderedFrame
-	skipNext := false
+	out := make([]RenderedFrame, 0, len(frames))
+	skipped := false
 	for i, rf := range frames {
-		if overloaded[rf.StartFrame] && skipNext && i > 0 {
+		if !skipped && i > 0 && i+1 < len(frames) && overloaded[rf.StartFrame] &&
+			frames[i-1].EndFrame == rf.StartFrame && rf.EndFrame == frames[i+1].StartFrame &&
+			sameEventIDs(frames[i-1].EventIDs, rf.EventIDs) && sameEventIDs(rf.EventIDs, frames[i+1].EventIDs) {
 			out[len(out)-1].EndFrame = rf.EndFrame
-			skipNext = false
+			skipped = true
 			continue
 		}
+		skipped = false
 		out = append(out, rf)
-		if overloaded[rf.StartFrame] {
-			skipNext = true
-		}
 	}
 	return out
 }
@@ -391,7 +432,7 @@ func buildDisplaySetsCached(frames []RenderedFrame, quant Quantizer, opt EncodeO
 			for burstEnd+1 < len(frames) &&
 				frames[burstEnd+1].FadeOnly &&
 				sameEventIDs(frames[burstEnd+1].EventIDs, frames[i].EventIDs) &&
-				frames[burstEnd+1].StartFrame <= frames[burstEnd].EndFrame+1 {
+				frames[burstEnd+1].StartFrame <= frames[burstEnd].EndFrame {
 				burstEnd++
 			}
 			if burstEnd > i {
@@ -461,14 +502,14 @@ func buildDisplaySetsCached(frames []RenderedFrame, quant Quantizer, opt EncodeO
 			for burstEnd+1 < len(frames) &&
 				frames[burstEnd+1].FadeOnly &&
 				sameEventIDs(frames[burstEnd+1].EventIDs, rf.EventIDs) &&
-				frames[burstEnd+1].StartFrame <= frames[burstEnd].EndFrame+1 {
+				frames[burstEnd+1].StartFrame <= frames[burstEnd].EndFrame {
 				burstEnd++
 			}
 			if burstEnd > i {
 				peakIdx := i
-				peakAlpha := totalAlphaSum(frames[i].RGBA)
+				peakAlpha := frames[i].alpha()
 				for k := i + 1; k <= burstEnd; k++ {
-					if a := totalAlphaSum(frames[k].RGBA); a > peakAlpha {
+					if a := frames[k].alpha(); a > peakAlpha {
 						peakAlpha = a
 						peakIdx = k
 					}
@@ -488,14 +529,14 @@ func buildDisplaySetsCached(frames []RenderedFrame, quant Quantizer, opt EncodeO
 					if !peakPayload.empty {
 						firstPTS := opt.FrameRate.FrameToPTS90k(frames[i].StartFrame)
 						baseDS := assembleEpochStartDS(frames[i].StartFrame, firstPTS, compNum, peakPayload, rf.EventIDs, opt)
-						r0 := float64(totalAlphaSum(frames[i].RGBA)) / float64(peakAlpha)
+						r0 := float64(frames[i].alpha()) / float64(peakAlpha)
 						replacePDSInDS(&baseDS, scalePaletteAlpha(peakPayload.palette, r0))
 						compNum++
 						sets = append(sets, baseDS)
 
 						for k := i + 1; k <= burstEnd; k++ {
 							ptsK := opt.FrameRate.FrameToPTS90k(frames[k].StartFrame)
-							rk := float64(totalAlphaSum(frames[k].RGBA)) / float64(peakAlpha)
+							rk := float64(frames[k].alpha()) / float64(peakAlpha)
 							palK := scalePaletteAlpha(peakPayload.palette, rk)
 							dsK := buildPaletteUpdateDS(frames[k].StartFrame, ptsK, compNum, baseDS.Windows, palK, frames[k].EventIDs, opt)
 							compNum++
@@ -565,6 +606,12 @@ func sameEventIDs(a, b []uint64) bool {
 	return true
 }
 
+func (r RenderedFrame) alpha() uint64 {
+	if r.RGBA != nil {
+		return totalAlphaSum(r.RGBA)
+	}
+	return r.alphaSum
+}
 func totalAlphaSum(rgba []byte) uint64 {
 	var sum uint64
 	for i := 3; i < len(rgba); i += 4 {
@@ -844,6 +891,10 @@ func VerifyDisplaySets(sets []DisplaySet, opt EncodeOptions) *VerifyReport {
 		Passed:          true,
 		DisplaySetCount: len(sets),
 	}
+	if len(sets) == 0 {
+		rep.Passed = false
+		rep.Issues = append(rep.Issues, ComplianceIssue{Code: "PG_EMPTY", Severity: DiagError, Message: "显示集为空"})
+	}
 	maxBr := opt.MaxBitrateKbps
 	if maxBr <= 0 {
 		maxBr = 16000
@@ -1076,6 +1127,19 @@ func encodeMPEGTS33(ts uint64, prefix byte) []byte {
 
 // WriteBDNXML exports Sony BDN v0.93 XML + 8-bit palettized PNG assets for Scenarist BD Import.
 func WriteBDNXML(outDir, xmlFileName string, frames []RenderedFrame, quant Quantizer, opt EncodeOptions) error {
+	return writeBDN(outDir, xmlFileName, len(frames), func(i int) (RenderedFrame, error) { return frames[i], nil }, quant, opt)
+}
+
+func WriteDocumentBDN(dir, name string, doc *ass.Document, r FrameRenderer, opt EncodeOptions) error {
+	timeline := SampleTimeline(doc, opt)
+	return writeBDN(dir, name, len(timeline)-1, func(i int) (RenderedFrame, error) {
+		idx := timeline[i]
+		pix, err := r.RenderCanvasRGBA(doc, frameTime(opt.FrameRate, idx), opt.CanvasWidth, opt.CanvasHeight)
+		return RenderedFrame{StartFrame: idx, EndFrame: timeline[i+1], RGBA: pix}, err
+	}, nil, opt)
+}
+
+func writeBDN(outDir, xmlFileName string, n int, frame func(int) (RenderedFrame, error), quant Quantizer, opt EncodeOptions) error {
 	if quant == nil {
 		quant = FastGoQuantizer{}
 	}
@@ -1089,30 +1153,26 @@ func WriteBDNXML(outDir, xmlFileName string, frames []RenderedFrame, quant Quant
 		dropStr = "true"
 	}
 	firstTC, lastTC := "00:00:00:00", "00:00:00:00"
-	if len(frames) > 0 {
-		firstTC = opt.FrameRate.FrameToTimecode(frames[0].StartFrame)
-		lastTC = opt.FrameRate.FrameToTimecode(frames[len(frames)-1].EndFrame)
-	}
-
-	fmt.Fprintf(&xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-	fmt.Fprintf(&xml, "<BDN Version=\"0.93\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"BD-03-006-0093b BDN File Format.xsd\">\n")
-	fmt.Fprintf(&xml, "  <Description>\n")
-	fmt.Fprintf(&xml, "    <Name Title=\"SubForge_BDN\" Content=\"\"/>\n")
-	fmt.Fprintf(&xml, "    <Language Code=\"zho\"/>\n")
-	fmt.Fprintf(&xml, "    <Format VideoFormat=\"%s\" FrameRate=\"%s\" DropFrame=\"%s\"/>\n", vidFmt, opt.FrameRate.Name, dropStr)
-	fmt.Fprintf(&xml, "    <Events LastEventOutTC=\"%s\" FirstEventInTC=\"%s\" ContentInTC=\"00:00:00:00\" ContentOutTC=\"%s\" NumberofEvents=\"%d\" Type=\"Graphic\"/>\n", lastTC, firstTC, lastTC, len(frames))
-	fmt.Fprintf(&xml, "  </Description>\n")
-	fmt.Fprintf(&xml, "  <Events>\n")
-
+	var events bytes.Buffer
+	count := 0
 	imgIdx := 0
-	for _, rf := range frames {
+	for i := 0; i < n; i++ {
+		rf, err := frame(i)
+		if err != nil {
+			return err
+		}
 		crops := SplitIntoBDWindows(rf.RGBA, opt.CanvasWidth, opt.CanvasHeight)
 		if len(crops) == 0 {
 			continue
 		}
 		inTC := opt.FrameRate.FrameToTimecode(rf.StartFrame)
 		outTC := opt.FrameRate.FrameToTimecode(rf.EndFrame)
-		fmt.Fprintf(&xml, "    <Event Forced=\"False\" InTC=\"%s\" OutTC=\"%s\">\n", inTC, outTC)
+		if count == 0 {
+			firstTC = inTC
+		}
+		lastTC = outTC
+		count++
+		fmt.Fprintf(&events, "    <Event Forced=\"False\" InTC=\"%s\" OutTC=\"%s\">\n", inTC, outTC)
 		for _, c := range crops {
 			qb, err := quant.Quantize(c.RGBA, c.Rect.W, c.Rect.H, opt)
 			if err != nil {
@@ -1123,12 +1183,26 @@ func WriteBDNXML(outDir, xmlFileName string, frames []RenderedFrame, quant Quant
 			if err := writePalettizedPNG(filepath.Join(outDir, pngName), qb); err != nil {
 				return err
 			}
-			fmt.Fprintf(&xml, "      <Graphic Width=\"%d\" Height=\"%d\" X=\"%d\" Y=\"%d\">%s</Graphic>\n",
+			fmt.Fprintf(&events, "      <Graphic Width=\"%d\" Height=\"%d\" X=\"%d\" Y=\"%d\">%s</Graphic>\n",
 				c.Rect.W, c.Rect.H, c.Rect.X, c.Rect.Y, pngName)
 		}
-		fmt.Fprintf(&xml, "    </Event>\n")
+		fmt.Fprintf(&events, "    </Event>\n")
 	}
 
+	if count == 0 {
+		return fmt.Errorf("BDN 没有可见字幕")
+	}
+	fmt.Fprintf(&xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+	fmt.Fprintf(&xml, "<BDN Version=\"0.93\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"BD-03-006-0093b BDN File Format.xsd\">\n")
+	fmt.Fprintf(&xml, "  <Description>\n")
+	fmt.Fprintf(&xml, "    <Name Title=\"SubForge_BDN\" Content=\"\"/>\n")
+	fmt.Fprintf(&xml, "    <Language Code=\"zho\"/>\n")
+	fmt.Fprintf(&xml, "    <Format VideoFormat=\"%s\" FrameRate=\"%s\" DropFrame=\"%s\"/>\n", vidFmt, opt.FrameRate.Name, dropStr)
+	fmt.Fprintf(&xml, "    <Events LastEventOutTC=\"%s\" FirstEventInTC=\"%s\" ContentInTC=\"00:00:00:00\" ContentOutTC=\"%s\" NumberofEvents=\"%d\" Type=\"Graphic\"/>\n", lastTC, firstTC, lastTC, count)
+	fmt.Fprintf(&xml, "  </Description>\n")
+	fmt.Fprintf(&xml, "  <Events>\n")
+
+	xml.Write(events.Bytes())
 	fmt.Fprintf(&xml, "  </Events>\n</BDN>\n")
 	return os.WriteFile(filepath.Join(outDir, xmlFileName), xml.Bytes(), 0o644)
 }

@@ -29,8 +29,9 @@ var (
 // Important domain rule: SRT carries no resolution header and is ALWAYS normalized to canonical 16:9
 // proportions (emitted once per style/script variant as *_16x9_*.srt, never duplicated per 720p/1080p/4K).
 type BatchExportOptions struct {
-	OutDir   string `json:"out_dir"`
-	BaseName string `json:"base_name"`
+	FilterMode ass.FilterEngineMode `json:"-"`
+	OutDir     string               `json:"out_dir"`
+	BaseName   string               `json:"base_name"`
 
 	// Formats
 	ExportASS bool `json:"export_ass"`
@@ -148,6 +149,18 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 		styles = []string{"current"}
 	}
 
+	styles = append([]string(nil), styles...)
+	for i, k := range styles {
+		switch k {
+		case "zh_en":
+			styles[i] = "zh_top_en_bot"
+		case "zh_ja":
+			styles[i] = "zh_top_ja_bot"
+		case "current", "zh_only", "zh_top_en_bot", "zh_top_ja_bot", "en_top_zh_bot", "ja_top_zh_bot", "zh_top_other_bot":
+		default:
+			return nil, fmt.Errorf("无法识别样式 %q", k)
+		}
+	}
 	scripts := []string{"SC"}
 	if opts.IncludeTraditional {
 		scripts = append(scripts, "TC")
@@ -184,6 +197,9 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 		for _, sc := range scripts {
 			baseVariant := prepareBatchStyleAndScriptVariant(srcDoc, styleKey, sc == "TC")
 
+			if len(baseVariant.Events) == 0 {
+				return rep, fmt.Errorf("样式 %s 没有可导出的字幕", styleKey)
+			}
 			// 1. Canonical 16:9 SRT (emitted once per style/script, NEVER duplicated across 720p/1080p/4K!)
 			if opts.ExportSRT {
 				srtDoc := ass.PrepareSRT16x9Document(baseVariant)
@@ -200,6 +216,9 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 				f, err := os.Create(full)
 				if err != nil {
 					return rep, err
+				}
+				srtOpts.WarnLongCue = func(n int) {
+					rep.Notes = append(rep.Notes, fmt.Sprintf("%s 有 %d 条字幕超过两行，请复核", fname, n))
 				}
 				werr := srtDoc.WriteSRTWithOptions(f, srtOpts)
 				_ = f.Close()
@@ -306,7 +325,7 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 								pgOpt.Profile = ProfileStreaming4KSUP
 							}
 							if rng.mode == ass.RangeHDR10 || rng.mode == ass.RangeHLG {
-								pgOpt.HDRLumaScale = rng.scale
+								pgOpt.HDRLumaScale = 1
 								pgOpt.ColorMatrix = MatrixBT2020
 							} else {
 								pgOpt.HDRLumaScale = 1.0
@@ -319,6 +338,15 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 							}
 							if err != nil {
 								return rep, fmt.Errorf("encode SUP %s: %w", fname, err)
+							}
+							if verRep == nil || !verRep.Passed {
+								return rep, fmt.Errorf("%s 未通过母版校验，已停止导出", fname)
+							}
+							for _, issue := range verRep.Issues {
+								if issue.Code == "FONT_GLYPH" {
+									rep.Notes = append(rep.Notes, fname+" · "+issue.Message)
+									break
+								}
 							}
 							supF, err := os.Create(full)
 							if err != nil {
@@ -392,16 +420,14 @@ func prepareBatchStyleAndScriptVariant(src *ass.Document, styleKey string, toTra
 				}
 			}
 			lang := ass.DetectLineLanguage(plain)
-			if lang == ass.LangZH || lang == ass.LangOther {
+			if lang == ass.LangZH {
 				if strings.HasPrefix(ev.Style, "Secondary_") {
 					ev.Style = "Default"
 				}
 				kept = append(kept, ev)
 			}
 		}
-		if len(kept) > 0 {
-			d.Events = kept
-		}
+		d.Events = kept
 	}
 	if toTraditional {
 		ass.ConvertDocumentZHScript(d, nil, true)

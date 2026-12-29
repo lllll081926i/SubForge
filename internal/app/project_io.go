@@ -2,6 +2,8 @@
 package app
 
 import (
+	"time"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,10 +81,7 @@ func (s *Store) SaveProjectAs() (string, error) {
 		{Name: "所有文件 (*.*)", Pattern: "*.*"},
 	})
 	if err != nil {
-		if errors.Is(err, ErrDialogCancelled) {
-			return "", err
-		}
-		path = defaultName
+		return "", err
 	}
 	return s.writeProjectToPath(path)
 }
@@ -102,6 +101,7 @@ func (s *Store) writeProjectToPath(path string) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
+	s.savedRevision = s.Doc.Version
 	s.ActiveFilePath.Set(path)
 	s.ProjectTitle.Set(filepath.Base(path))
 	s.IsDirty.Set(false)
@@ -113,18 +113,15 @@ func (s *Store) writeProjectToPath(path string) (string, error) {
 
 // NewBlankProject initializes a clean 1920x1080 SDR bilingual-ready ASS document with one editable starter line.
 func (s *Store) NewBlankProject() {
-	s.StopPlayback()
+	if !s.CanReplace() {
+		return
+	}
 	doc := ass.NewDocument(1920, 1080)
 	ass.ApplyBilingualPreset(doc, ass.PresetZHTopENBot, ass.RangeSDR, 1.0)
 	doc.Events = []*ass.Event{
-		{ID: ass.NewEventID(), Layer: 0, StartMS: 1000, EndMS: 4000, Style: "Default", Actor: "", RawText: "在此输入第一条字幕"},
+		{ID: ass.NewEventID(), Layer: 0, StartMS: 1000, EndMS: 4000, Style: "Default", Actor: "", RawText: ""},
 	}
-	s.Doc = doc
-	s.History = ass.NewHistory(120)
-	s.Folds = nil
-	s.ActiveFilePath.Set("")
-	s.ProjectTitle.Set("Untitled.ass")
-	s.IsDirty.Set(false)
+	s.installDocument(doc, "Untitled.ass", "", false)
 	s.SelectedID.Set(doc.Events[0].ID)
 	s.SelectedSet.Replace(doc.Events[0].ID)
 	s.EditText.Set(doc.Events[0].RawText)
@@ -166,6 +163,7 @@ func (s *Store) StartBatchExportAsync() {
 	}
 	snap := s.Doc.Clone()
 	opts := BatchExportOptions{
+		FilterMode:         s.Renderer.FilterMode(),
 		OutDir:             outDir,
 		BaseName:           base,
 		ExportASS:          s.BatchFmtASS.Peek(),
@@ -210,10 +208,97 @@ func (s *Store) StartBatchExportAsync() {
 			}
 			s.ExportProgress.Set(1.0)
 			summary := fmt.Sprintf("✓ 已生成 %d 个文件至 %s（SRT 恒定 16:9）", rep.TotalFiles, rep.OutDir)
+			for _, note := range rep.Notes {
+				if strings.Contains(note, "超过两行") || strings.Contains(note, "缺少") {
+					summary += " · " + note
+					break
+				}
+			}
 			s.ExportProgressText.Set(summary)
 			s.BatchLastSummary.Set(summary)
 			s.Notify(summary)
 			s.ShowNativeToast("批量多格式导出完成", summary, "", false)
 		})
 	}()
+}
+
+func (s *Store) CanReplace() bool {
+	s.FlushActiveEdit()
+	return !s.IsDirty.Peek() || s.ConfirmChange == nil || s.ConfirmChange()
+}
+func (s *Store) installDocument(doc *ass.Document, title, path string, dirty bool) {
+	s.StopPlayback()
+	s.CancelASR()
+	s.ASRProgress.Set(0)
+	s.ASRStage.Set("就绪")
+	s.Doc = doc
+	s.History = ass.NewHistory(120)
+	s.Folds = nil
+	s.editLiveDirty = false
+	s.SelectedSet.Clear()
+	s.SelectedID.Set(0)
+	s.EditText.Set("")
+	s.ActiveFilePath.Set(path)
+	s.ProjectTitle.Set(title)
+	s.savedRevision = doc.Version
+	if dirty {
+		s.savedRevision = ^uint64(0)
+	}
+	s.IsDirty.Set(dirty)
+	s.SUPReport.Set(nil)
+	s.SUPDisplaySets = nil
+	s.ASRSegments.Set(nil)
+	s.SUPInspectSummary.Set("")
+	s.SUPAutoFixed.Set(false)
+	s.SyncActiveEventMetaSignals(nil)
+	s.PreviewPresetKey.Set("")
+	s.LoadScriptPropertiesToEditor()
+}
+func (s *Store) SaveFromUI(as bool) bool {
+	var err error
+	if as {
+		_, err = s.SaveProjectAs()
+	} else {
+		_, err = s.SaveProject()
+	}
+	if err != nil && !errors.Is(err, ErrDialogCancelled) {
+		s.Notify("保存失败：" + err.Error())
+		s.ShowNativeToast("保存失败", err.Error(), "error", false)
+	}
+	return err == nil
+}
+func (s *Store) StartAutosave() {
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-s.closing:
+				return
+			case <-tick.C:
+				s.DispatchUI(func() {
+					if s.IsDirty.Peek() {
+						if _, err := s.TriggerAutosave(); err != nil {
+							s.Notify("自动保存失败：" + err.Error())
+						}
+					}
+				})
+			}
+		}
+	}()
+}
+func (s *Store) RecoverSnapshot() {
+	doc, _, err := s.Autosave.RecoverLatest()
+	if err != nil {
+		s.Notify("没有可用的恢复快照")
+		return
+	}
+	if !s.CanReplace() {
+		return
+	}
+	s.installDocument(doc, "恢复的工程.ass", "", true)
+	s.reconcileSelectionAfterHistory()
+	s.RefreshDerived()
+	s.RefreshVideoFrame()
+	s.Notify("已恢复最近的快照，请另存工程")
 }

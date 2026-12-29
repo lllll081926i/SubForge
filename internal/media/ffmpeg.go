@@ -3,12 +3,17 @@ package media
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -74,7 +79,7 @@ type VideoMeta struct {
 	FPSNum          int64
 	FPSDen          int64
 	AvgFPS          float64
-	IsVFR           bool    // True when frame deltas vary significantly (variable frame rate)
+	IsVFR           bool // True when frame deltas vary significantly (variable frame rate)
 	FrameCount      int64
 	DurationMS      int64
 	FramePTSMS      []int64 // Exact per-frame presentation timestamps (for VFR / exact seeking)
@@ -193,17 +198,17 @@ type FrameYUV struct {
 // VideoDecoder manages hardware-accelerated exact-frame seeking, VFR/CFR timecode tables,
 // HDR→SDR tone-mapping, and LRU YUV420p frame caching.
 type VideoDecoder struct {
-	mu           sync.Mutex
-	meta         VideoMeta
-	ffLib        LibraryHandle
-	hasFile      bool
-	toneMapHDR   bool
-	previewW     int
-	previewH     int
-	letterbox    LetterboxConfig
-	cache        map[int64]*FrameYUV
-	order        []int64
-	maxLRU       int
+	mu         sync.Mutex
+	meta       VideoMeta
+	ffLib      LibraryHandle
+	hasFile    bool
+	toneMapHDR bool
+	previewW   int
+	previewH   int
+	letterbox  LetterboxConfig
+	cache      map[int64]*FrameYUV
+	order      []int64
+	maxLRU     int
 }
 
 func safeLocalMediaInput(path string) (string, error) {
@@ -226,7 +231,7 @@ func safeLocalMediaInput(path string) (string, error) {
 func DetectHardwareAccels() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-hwaccels").Output()
+	out, err := mediaCommand(ctx, "ffmpeg", "-hide_banner", "-hwaccels").Output()
 	if err != nil {
 		return nil
 	}
@@ -387,7 +392,7 @@ func probeFullMedia(path string) (VideoMeta, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffprobe",
+	cmd := mediaCommand(ctx, "ffprobe",
 		"-v", "error",
 		"-protocol_whitelist", "file",
 		"-print_format", "json",
@@ -523,7 +528,7 @@ func probePacketTimecodes(path string) (keyframesMS []int64, framePTSMS []int64,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffprobe",
+	cmd := mediaCommand(ctx, "ffprobe",
 		"-v", "error",
 		"-protocol_whitelist", "file",
 		"-select_streams", "v:0",
@@ -675,16 +680,15 @@ func (v *VideoDecoder) DecodeFrame(frameIdx int64) (*FrameYUV, error) {
 	}
 	var frame *FrameYUV
 	if v.hasFile {
-		if f, err := v.decodeFrameViaFFmpeg(frameIdx, v.meta.HWAccel); err == nil {
-			frame = f
-		} else if v.meta.HWAccel != HWAccelCPU {
-			// Automatic software fallback if a specific codec profile isn't supported by GPU HWAccel
-			if f2, err2 := v.decodeFrameViaFFmpeg(frameIdx, HWAccelCPU); err2 == nil {
-				frame = f2
-			}
+		var err error
+		frame, err = v.decodeFrameViaFFmpeg(frameIdx, v.meta.HWAccel)
+		if err != nil && v.meta.HWAccel != HWAccelCPU {
+			frame, err = v.decodeFrameViaFFmpeg(frameIdx, HWAccelCPU)
 		}
-	}
-	if frame == nil {
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 帧解码失败：%w", frameIdx, err)
+		}
+	} else {
 		frame = v.synthYUVFrame(frameIdx)
 	}
 	if v.maxLRU <= 0 {
@@ -751,12 +755,12 @@ func (v *VideoDecoder) decodeFrameViaFFmpeg(frameIdx int64, hw HWAccelMode) (*Fr
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	raw, err := exec.CommandContext(ctx, "ffmpeg", buildArgs(vf)...).Output()
+	raw, err := mediaCommand(ctx, "ffmpeg", buildArgs(vf)...).Output()
 	if err != nil && v.meta.IsHDR && v.toneMapHDR {
 		simpleVF := fmt.Sprintf("%sscale=%d:%d:flags=bilinear,format=yuv420p", prefix, w, h)
 		ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel2()
-		raw, err = exec.CommandContext(ctx2, "ffmpeg", buildArgs(simpleVF)...).Output()
+		raw, err = mediaCommand(ctx2, "ffmpeg", buildArgs(simpleVF)...).Output()
 	}
 	if err != nil {
 		return nil, err
@@ -779,53 +783,35 @@ func (v *VideoDecoder) decodeFrameViaFFmpeg(frameIdx int64, hw HWAccelMode) (*Fr
 	}, nil
 }
 
+//go:embed dusk.jpg
+var duskJPEG []byte
+
+var demoBackdrop = sync.OnceValue(func() *image.YCbCr {
+	img, err := jpeg.Decode(bytes.NewReader(duskJPEG))
+	if err != nil {
+		panic(err)
+	}
+	return img.(*image.YCbCr)
+})
+
 func (v *VideoDecoder) synthYUVFrame(frameIdx int64) *FrameYUV {
 	const w, h = 640, 360
-	const hw, hh = w / 2, h / 2
-	yBuf := make([]byte, w*h)
-	uBuf := make([]byte, hw*hh)
-	vBuf := make([]byte, hw*hh)
-
-	phase := float64(frameIdx) * 0.045
-
-	// Precompute 1D separable sin/cos tables (1,500 trig calls instead of 288,000 -> ~40x faster!)
-	var sinX [w]float32
-	for x := 0; x < w; x++ {
-		sinX[x] = float32(18.0 * math.Sin(float64(x)*(5.0/float64(w))+phase))
-	}
+	const hw = w / 2
+	yBuf, uBuf, vBuf := make([]byte, w*h), make([]byte, w*h/4), make([]byte, w*h/4)
+	src := demoBackdrop()
 	for y := 0; y < h; y++ {
-		ny := float64(y) / float64(h)
-		base := float32(26.0 + 38.0*(1.0-ny))
-		cosY := float32(math.Cos(ny * 3.0))
-		scale := float32(1.0)
-		if ny > 0.72 {
-			scale = 0.65
+		offset := 0
+		if y > 226 {
+			offset = int(math.Round(math.Sin(float64(frameIdx)*.067+float64(y)*.51) * float64(y-226) * .018))
 		}
-		base *= scale
-		cosY *= scale
-		row := yBuf[y*w : (y+1)*w]
 		for x := 0; x < w; x++ {
-			luma := base + sinX[x]*cosY
-			if luma < 0 {
-				row[x] = 0
-			} else if luma > 255 {
-				row[x] = 255
-			} else {
-				row[x] = byte(luma)
+			pixel := src.YCbCrAt(max(0, min(1279, x*2+offset)), y*2)
+			yBuf[y*w+x] = byte(16 + 219*int(pixel.Y)/255)
+			if (x|y)&1 == 0 {
+				idx := (y/2)*hw + x/2
+				uBuf[idx] = pixel.Cb
+				vBuf[idx] = pixel.Cr
 			}
-		}
-	}
-
-	var uRow [hw]byte
-	for x := 0; x < hw; x++ {
-		uRow[x] = clampByte(138.0 + 18.0*math.Sin(float64(x)*(2.5/float64(hw))+phase*0.5))
-	}
-	for y := 0; y < hh; y++ {
-		copy(uBuf[y*hw:(y+1)*hw], uRow[:])
-		vb := clampByte(118.0 + 14.0*math.Cos(float64(y)*(2.5/float64(hh))-phase*0.3))
-		vRow := vBuf[y*hw : (y+1)*hw]
-		for x := range vRow {
-			vRow[x] = vb
 		}
 	}
 	baseFrame := &FrameYUV{
@@ -868,7 +854,7 @@ func ExtractPCMStream(mediaPath string, audioStreamIndex int, sampleRate int) ([
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	cmd := mediaCommand(ctx, "ffmpeg",
 		"-v", "error",
 		"-protocol_whitelist", "file",
 		"-i", safePath,
@@ -902,7 +888,7 @@ func ExtractEmbeddedSubtitle(mediaPath string, subStreamIndex int, format string
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	cmd := mediaCommand(ctx, "ffmpeg",
 		"-v", "error",
 		"-protocol_whitelist", "file",
 		"-i", safePath,
@@ -921,4 +907,16 @@ func clampByte(v float64) byte {
 		return 255
 	}
 	return byte(v)
+}
+
+func mediaCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if exe, err := os.Executable(); err == nil {
+		path := filepath.Join(filepath.Dir(exe), "libs", name+".exe")
+		if st, e := os.Stat(path); e == nil && !st.IsDir() {
+			name = path
+		}
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	hideProcess(cmd)
+	return cmd
 }

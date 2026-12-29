@@ -3,6 +3,7 @@ package ui
 
 import (
 	"fmt"
+	"image"
 
 	s "github.com/egoist/mygo/style"
 	mui "github.com/egoist/mygo/ui"
@@ -11,6 +12,23 @@ import (
 	"github.com/subforge/subforge/internal/ass"
 	"github.com/subforge/subforge/internal/pgs"
 )
+
+func watchMasteringOptions(store *app.Store) {
+	type options struct {
+		profile, mode, engine   int
+		brightness, bitrate     float64
+		forbid, palette, dither bool
+		offset                  string
+	}
+	mui.Watch(func() options {
+		return options{
+			store.SUPProfile.Get(), store.SubRangeMode.Get(), store.FilterEngine.Get(),
+			store.SUPHDRScale.Get(), store.SUPMaxBitrate.Get(),
+			store.SUPForbidZero.Get(), store.SUPPaletteAnim.Get(), store.SUPDither.Get(),
+			store.SUPPESOffset.Get(),
+		}
+	}, func(_, _ options) { store.InvalidateMasteringOptions() })
+}
 
 func masteringStudioView(store *app.Store) {
 	mui.SplitVerticalPercent(store.Layout.MasteringTopPct,
@@ -50,30 +68,39 @@ func splitCurtainPreviewCard(store *app.Store) {
 			s.Overflow(s.Clip),
 		)
 		var canvasW float32 = 760
+		var lastReport *pgs.VerifyReport
+		var decoded *mui.Bitmap
+		lastIndex := -1
 		canvas.Draw(func(p *mui.Painter, r mui.Rect) {
 			canvasW = max(float32(1), r.W)
 			splitX := r.X + float32(store.SUPSplitCurtain.Peek()/100.0)*r.W
 
-			p.Clip(mui.Rect{X: r.X, Y: r.Y, W: splitX - r.X, H: r.H}, 0, func() {
-				p.Image(store.VideoBitmap, r, mui.Contain)
+			p.Image(store.VideoBitmap, r, mui.Contain)
+			report := store.SUPReport.Peek()
+			sets := store.SUPDisplaySets
+			if report == nil || len(sets) == 0 {
 				p.Image(store.SubBitmap, r, mui.Contain)
-			})
-
-			p.Clip(mui.Rect{X: splitX, Y: r.Y, W: r.X + r.W - splitX, H: r.H}, 0, func() {
-				p.Image(store.VideoBitmap, r, mui.Contain)
-				p.Image(store.SubBitmap, r, mui.Contain)
-
-				if store.SubRangeMode.Peek() != 0 {
-					dimAlpha := float32(1.0-store.SUPHDRScale.Peek()/100.0) * 0.55
-					if dimAlpha > 0 {
-						p.Fill(r, s.Hex("#000000").Alpha(dimAlpha), 0)
+				return
+			}
+			index := pgs.DisplaySetAt(sets, store.CurrentMS.Peek())
+			if report != lastReport || index != lastIndex {
+				lastReport, lastIndex = report, index
+				decoded = nil
+				if index >= 0 {
+					opt := store.CurrentPGOptions(false)
+					pixels, err := pgs.DecodePreview(sets, index, opt)
+					if err == nil {
+						decoded = mui.NewBitmap(&image.NRGBA{Pix: pixels, Stride: opt.CanvasWidth * 4, Rect: image.Rect(0, 0, opt.CanvasWidth, opt.CanvasHeight)})
 					}
 				}
-
-				w0 := mui.Rect{X: r.X + r.W*0.14, Y: r.Y + r.H*0.75, W: r.W * 0.72, H: r.H * 0.17}
-				w1 := mui.Rect{X: r.X + r.W*0.56, Y: r.Y + r.H*0.08, W: r.W * 0.36, H: r.H * 0.15}
-				p.Border(w0, s.Hex("#4ADE80"), 1.8, 2)
-				p.Border(w1, s.Hex("#38BDF8"), 1.8, 2)
+			}
+			p.Clip(mui.Rect{X: r.X, Y: r.Y, W: splitX - r.X, H: r.H}, 0, func() {
+				p.Image(store.SubBitmap, r, mui.Contain)
+			})
+			p.Clip(mui.Rect{X: splitX, Y: r.Y, W: r.X + r.W - splitX, H: r.H}, 0, func() {
+				if decoded != nil {
+					p.Image(decoded, r, mui.Contain)
+				}
 			})
 
 			p.Line(splitX, r.Y, splitX, r.Y+r.H, 1.5, s.Hex("#FFFFFF"))
@@ -110,9 +137,11 @@ func splitCurtainPreviewCard(store *app.Store) {
 			hdr     float64
 			docVer  int
 			subMode int
+			ms      int64
+			report  *pgs.VerifyReport
 		}
 		mui.Watch(func() curtainKey {
-			return curtainKey{store.SUPSplitCurtain.Get(), store.SUPHDRScale.Get(), store.DocVersion.Get(), store.SubRangeMode.Get()}
+			return curtainKey{store.SUPSplitCurtain.Get(), store.SUPHDRScale.Get(), store.DocVersion.Get(), store.SubRangeMode.Get(), store.CurrentMS.Get(), store.SUPReport.Get()}
 		}, func(_, _ curtainKey) { canvas.Repaint() })
 
 		HairlineH()
@@ -125,28 +154,29 @@ func splitCurtainPreviewCard(store *app.Store) {
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 		).Children(func() {
-			mui.Text("左 · ASS / Mod 矢量原片").Style(StyleMuted)
-			mui.Row().Style(s.Width(220), s.Align(s.Center), s.Gap(8)).Children(func() {
-				mui.Slider(store.SUPSplitCurtain, 5, 95).Style(s.Grow(1))
-			})
-			mui.Text(func() string {
-				if store.SubRangeMode.Get() == 0 {
-					return "右 · 256色 PGS (SDR 提亮 100%)"
+			mui.Dynamic(func() {
+				if store.SUPReport.Get() == nil || len(store.SUPDisplaySets) == 0 {
+					mui.Text("ASS 预览 · 校验当前工程后可拖动卷帘对比 PGS").Style(StyleMuted)
+					return
 				}
-				return "右 · 256色 PGS (HDR 压暗护眼)"
-			}).Style(StyleMuted)
+				mui.Text("左 · ASS 原稿").Style(StyleMuted)
+				mui.Row().Style(s.Width(220), s.Align(s.Center), s.Gap(8)).Children(func() {
+					mui.Slider(store.SUPSplitCurtain, 5, 95).Style(s.Grow(1))
+				})
+				mui.Text("右 · PGS 解码").Style(StyleMuted)
+			})
 		})
 	})
 }
 
 func scenaristConfigCard(store *app.Store) {
 	mui.Column().Style(StyleInspectorPane).Children(func() {
-		PaneHeader("大金过水与 SDR/HDR 母版", func() {
+		PaneHeader("SDR / HDR 母版", func() {
 			Pill("Scenarist BD/UHD", ColSuccess)
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Background(ColCanvas), s.Overflow(s.Scroll)).Children(func() {
-			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(10), s.Gap(8)).Children(func() {
+			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
 				mui.Segmented(
 					store.SUPProfile,
 					"大金直封",
@@ -173,7 +203,7 @@ func scenaristConfigCard(store *app.Store) {
 			})
 			HairlineH()
 
-			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(12), s.Gap(8)).Children(func() {
+			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
 				sliderRow("HDR 亮度压暗系数 (203nit≈72%)", store.SUPHDRScale, 40, 100, "%.0f%%")
 				sliderRow("PGS 码率上限 (Rx 漏桶)", store.SUPMaxBitrate, 4000, 16000, "%.0f kbps")
 				mui.Switch(store.SUPForbidZero, "禁用调色板 0x00 (防编码失败)")
@@ -187,23 +217,21 @@ func scenaristConfigCard(store *app.Store) {
 			})
 			HairlineH()
 
-			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(12), s.Gap(8)).Children(func() {
+			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
 				mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 					mui.Button("重新校验").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
-						store.RunScenaristCheck(false)
+						store.StartMastering("", false, false)
 					})
-					mui.Button("智能过水降级").Style(StyleWarnBtn, s.Grow(1)).OnClick(func() {
-						store.RunScenaristCheck(true)
+					mui.Button("优化码率").Style(StyleWarnBtn, s.Grow(1)).OnClick(func() {
+						store.StartMastering("", false, true)
 					})
 				})
 				mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 					mui.Button("导出 .sup 字幕…").Tooltip("弹出保存对话框直接导出 Blu-ray .sup 图形字幕（内置 TrueType + VSFilterMod 渲染 + 大金过水）").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() {
 						store.BrowseExportSUP(false)
 					})
-					mui.Button("大金母版").Tooltip("导出完整 Scenarist BD/UHD 母版 (.pes + .mui + .sup) 至 exports/").Style(StyleGhostBtn).OnClick(func() {
-						if err := store.ExportScenaristBundle("exports"); err != nil {
-							store.Notify("导出失败: " + err.Error())
-						}
+					mui.Button("大金母版").Tooltip("导出完整 Scenarist BD/UHD 母版 (.pes + .mui + .sup) 至所选目录").Style(StyleGhostBtn).OnClick(func() {
+						store.BrowseExportSUP(true)
 					})
 					mui.Button("HDR+SDR双版").Tooltip("同时导出 _SDR_BT709.ass 与 _HDR_BT2020.ass").Style(StyleFlatBtn).OnClick(func() {
 						if _, _, err := store.ExportDualHDRSDR("exports"); err != nil {
@@ -344,7 +372,17 @@ func scenaristVerifierCard(store *app.Store) {
 			).Children(func() {
 				mui.Dynamic(func() {
 					rep := store.SUPReport.Get()
-					if rep == nil || len(rep.Issues) == 0 {
+					if rep == nil {
+						msg := "尚未校验。点击「重新校验」检查当前工程。"
+						if store.ExportBusy.Get() {
+							msg = "正在编码并校验当前工程…"
+						}
+						mui.Column().Style(s.Padding(18)).Children(func() {
+							mui.Text(msg).Style(StyleMuted)
+						})
+						return
+					}
+					if len(rep.Issues) == 0 && rep.Passed {
 						mui.Column().Style(s.Padding(18), s.Gap(8)).Children(func() {
 							mui.Text("✓ 所有 DisplaySet 均满足 Scenarist BD/UHD 解码器模型约束。").Style(s.FontSize(12), s.TextColor(ColSuccess))
 							mui.Text(store.SUPInspectSummary).Style(StyleMuted)

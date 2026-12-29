@@ -77,18 +77,26 @@ type RPCError struct {
 }
 
 // Server hosts a stateful, undo-capable SubForge workspace controllable by external AI agents.
+type Workspace struct {
+	Doc            *ass.Document
+	History        *ass.History
+	Audio          *media.AudioTrack
+	Path, Endpoint string
+}
 type Server struct {
-	mu       sync.Mutex
-	doc      *ass.Document
-	history  *ass.History
-	renderer *media.ASSRenderer
-	luaEng   *lua.Engine
-	asrEng   *asr.Engine
-	audio    *media.AudioTrack
-	docPath  string
-	owned    bool
-	onAudit  func(action string)
-	onMutate func(action string)
+	WithWorkspace func(context.Context, func(*Workspace) error) error
+	endpoint      string
+	mu            sync.Mutex
+	doc           *ass.Document
+	history       *ass.History
+	renderer      *media.ASSRenderer
+	luaEng        *lua.Engine
+	asrEng        *asr.Engine
+	audio         *media.AudioTrack
+	docPath       string
+	owned         bool
+	onAudit       func(action string)
+	onMutate      func(action string)
 }
 
 // NewServer creates a self-contained AI-Native MCP Server initialized with a working ASS workspace.
@@ -102,8 +110,8 @@ func NewServer(doc *ass.Document, modelsDir, scriptsDir string) *Server {
 		renderer: media.NewASSRenderer(1920, 1080),
 		luaEng:   lua.NewEngine(scriptsDir),
 		asrEng:   asr.NewEngine(modelsDir),
-		audio:    media.NewDemoAudioTrack(16.0),
-		owned:    true,
+
+		owned: true,
 	}
 }
 
@@ -150,9 +158,9 @@ func (s *Server) Tools() []ToolDef {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"path":   map[string]any{"type": "string", "description": "Path to .ass/.srt/.lrc file (optional if create_new=true)"},
+					"path":       map[string]any{"type": "string", "description": "Path to .ass/.srt/.lrc file (optional if create_new=true)"},
 					"create_new": map[string]any{"type": "boolean", "description": "Create a clean 1920x1080 ASS document"},
-					"title":  map[string]any{"type": "string", "description": "Optional project title"},
+					"title":      map[string]any{"type": "string", "description": "Optional project title"},
 				},
 			},
 		},
@@ -172,7 +180,7 @@ func (s *Server) Tools() []ToolDef {
 			Name:        "subforge_upsert_events",
 			Description: "Directly create, append, or replace subtitle events in the active ASS document inside an undoable transaction. Enables external AI agents to directly author, translate, or retime subtitles.",
 			InputSchema: map[string]any{
-				"type": "object",
+				"type":     "object",
 				"required": []string{"events"},
 				"properties": map[string]any{
 					"mode": map[string]any{"type": "string", "enum": []string{"append", "replace_all", "update_by_id"}, "description": "How to apply the events (default append)"},
@@ -238,20 +246,20 @@ func (s *Server) Tools() []ToolDef {
 			Name:        "subforge_check_fonts",
 			Description: "Analyze all referenced font families and unique glyph counts across Styles and inline \\fn tags (assfonts / FontCollector diagnostic).",
 			InputSchema: map[string]any{
-				"type": "object",
+				"type":       "object",
 				"properties": map[string]any{},
 			},
 		},
 		{
 			Name:        "subforge_run_local_asr",
-			Description: "Run local offline ASR (defaulting to Qwen3-ASR-0.6B/1.7B + Qwen3-ForcedAligner-0.6B with built-in optimal inference configuration) and optionally commit directly into the ASS project.",
+			Description: "使用 Qwen3-ASR 0.6B 离线识别，可写入当前工程。",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"model_id":           map[string]any{"type": "string", "description": "e.g. qwen3-asr-0.6b-int8 (default), qwen3-asr-1.7b-int8, sensevoice-small-int8, whisper-large-v3-turbo-q8"},
-					"device":             map[string]any{"type": "string", "description": "DirectML / CUDA / Vulkan / CPU"},
+					"model_id":           map[string]any{"type": "string", "description": "离线模型 qwen3-asr-0.6b-int8"},
+					"device":             map[string]any{"type": "string", "description": "离线版使用 CPU"},
 					"prompt":             map[string]any{"type": "string", "description": "Context glossary / character names for Qwen3-ASR biasing"},
-					"use_forced_aligner": map[string]any{"type": "boolean", "description": "Enable Qwen3-ForcedAligner-0.6B word-level alignment (default true)"},
+					"use_forced_aligner": map[string]any{"type": "boolean", "description": "启用声学字级时间估算，默认关闭"},
 					"karaoke":            map[string]any{"type": "boolean", "description": "Emit \\k word-level karaoke tags"},
 					"commit_to_doc":      map[string]any{"type": "boolean", "description": "Append generated cues to ASR_Track in active ASS document"},
 				},
@@ -273,7 +281,7 @@ func (s *Server) Tools() []ToolDef {
 			Name:        "subforge_export_scenarist_sup",
 			Description: "Export Scenarist BD/UHD mastering outputs (.sup, .pes + .mui, and optional Sony BDN XML + 8-bit palettized PNGs) directly from the active ASS document without intermediate PNG disk drop.",
 			InputSchema: map[string]any{
-				"type": "object",
+				"type":     "object",
 				"required": []string{"out_dir"},
 				"properties": map[string]any{
 					"out_dir":    map[string]any{"type": "string"},
@@ -302,7 +310,7 @@ func (s *Server) Tools() []ToolDef {
 			Name:        "subforge_undo_redo",
 			Description: "Undo or Redo the last transactional edit made by either the user or an AI agent.",
 			InputSchema: map[string]any{
-				"type": "object",
+				"type":     "object",
 				"required": []string{"action"},
 				"properties": map[string]any{
 					"action": map[string]any{"type": "string", "enum": []string{"undo", "redo"}},
@@ -542,7 +550,7 @@ func (s *Server) Resources() []ResourceDef {
 		{
 			URI:         "subforge://asr/catalog",
 			Name:        "Local ASR Model Catalog & Optimal Configs",
-			Description: "Available local Qwen3-ASR / SenseVoice / Whisper models with auto-tuned Windows inference recipes",
+			Description: "可用的本地语音模型和安装状态",
 			MimeType:    "application/json",
 		},
 		{
@@ -558,7 +566,7 @@ func (s *Server) Prompts() []PromptDef {
 	return []PromptDef{
 		{
 			Name:        "asr_to_polished_ass",
-			Description: "Transcribe audio using Qwen3-ASR-0.6B + ForcedAligner, run QC, clean tags, and refine line breaks.",
+			Description: "使用 Qwen3-ASR 转写、检查和整理字幕。",
 		},
 		{
 			Name:        "make_scenarist_bd_master",
@@ -634,7 +642,7 @@ func (s *Server) HandleRPC(ctx context.Context, req RPCRequest) *RPCResponse {
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"content": []map[string]any{{"type": "text", "text": string(payload)}},
+				"content":           []map[string]any{{"type": "text", "text": string(payload)}},
 				"structuredContent": res,
 			},
 		}
@@ -702,6 +710,22 @@ func (s *Server) HandleRPC(ctx context.Context, req RPCRequest) *RPCResponse {
 }
 
 func (s *Server) readResource(uri string) (string, string, error) {
+	if s.WithWorkspace == nil {
+		return s.readCurrent(uri)
+	}
+	var value, mime string
+	err := s.WithWorkspace(context.Background(), func(ws *Workspace) error {
+		s.bind(ws)
+		var e error
+		value, mime, e = s.readCurrent(uri)
+		return e
+	})
+	return value, mime, err
+}
+func (s *Server) bind(ws *Workspace) {
+	s.doc, s.history, s.audio, s.docPath, s.endpoint = ws.Doc, ws.History, ws.Audio, ws.Path, ws.Endpoint
+}
+func (s *Server) readCurrent(uri string) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch uri {
@@ -712,20 +736,7 @@ func (s *Server) readResource(uri string) (string, string, error) {
 		}
 		return b.String(), "text/plain", nil
 	case "subforge://asr/catalog":
-		type item struct {
-			Model          asr.ModelSpec       `json:"model"`
-			OptimalDML     asr.InferenceConfig `json:"optimal_directml"`
-			OptimalCUDA    asr.InferenceConfig `json:"optimal_cuda"`
-		}
-		var out []item
-		for _, m := range s.asrEng.Catalog() {
-			out = append(out, item{
-				Model:       m,
-				OptimalDML:  asr.OptimalInferenceConfig(m.ID, asr.DeviceDirectML, 8),
-				OptimalCUDA: asr.OptimalInferenceConfig(m.ID, asr.DeviceCUDA, 8),
-			})
-		}
-		b, _ := json.MarshalIndent(out, "", "  ")
+		b, _ := json.MarshalIndent(s.asrEng.Catalog(), "", "  ")
 		return string(b), "application/json", nil
 	case "subforge://scenarist/profiles":
 		b, _ := json.MarshalIndent(map[string]any{
@@ -744,6 +755,24 @@ func (s *Server) readResource(uri string) (string, string, error) {
 
 // CallTool executes any registered AI-Native SubForge tool directly.
 func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMessage) (any, error) {
+	if s.WithWorkspace == nil {
+		return s.callCurrent(ctx, name, rawArgs)
+	}
+	var out any
+	err := s.WithWorkspace(ctx, func(ws *Workspace) error {
+		s.bind(ws)
+		var e error
+		out, e = s.callCurrent(ctx, name, rawArgs)
+		if e == nil {
+			ws.Doc = s.doc
+			ws.History = s.history
+			ws.Path = s.docPath
+		}
+		return e
+	})
+	return out, err
+}
+func (s *Server) callCurrent(ctx context.Context, name string, rawArgs json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -758,41 +787,42 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 			CreateNew bool   `json:"create_new"`
 			Title     string `json:"title"`
 		}
-		_ = json.Unmarshal(rawArgs, &args)
-		if args.CreateNew {
-			doc := ass.SampleDocument()
-			doc.Events = nil
-			if args.Title != "" {
-				doc.ScriptInfo = append(doc.ScriptInfo, ass.KVLine{Key: "Title", Value: args.Title})
+		if len(rawArgs) > 0 {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return nil, err
 			}
-			s.doc = doc
-			s.docPath = args.Path
-			return map[string]any{"status": "created", "events": 0}, nil
 		}
-		if args.Path == "" {
-			s.doc = ass.SampleDocument()
-			return map[string]any{"status": "loaded_sample", "events": len(s.doc.Events)}, nil
-		}
-		f, err := os.Open(args.Path)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
 		var doc *ass.Document
-		switch strings.ToLower(filepath.Ext(args.Path)) {
-		case ".srt":
-			doc, err = ass.ParseSRT(f)
-		case ".lrc":
-			doc, err = ass.ParseLRC(f)
-		default:
-			doc, err = ass.Parse(f)
-		}
-		if err != nil {
-			return nil, err
+		status := "opened"
+		if args.CreateNew {
+			doc = ass.NewDocument(1920, 1080)
+			status = "created"
+			args.Path = ""
+			if args.Title != "" {
+				doc.SetScriptInfo("Title", args.Title)
+			}
+		} else if args.Path == "" {
+			doc = ass.SampleDocument()
+			status = "loaded_sample"
+		} else {
+			f, err := os.Open(args.Path)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			parsed, _, err := ass.ParseAuto(args.Path, f)
+			if err != nil {
+				return nil, err
+			}
+			if len(parsed.Events) == 0 {
+				return nil, fmt.Errorf("没有可识别的字幕")
+			}
+			doc = parsed
 		}
 		s.doc = doc
 		s.docPath = args.Path
-		return map[string]any{"status": "opened", "path": args.Path, "events": len(s.doc.Events), "styles": len(s.doc.Styles)}, nil
+		s.history = ass.NewHistory(120)
+		return map[string]any{"status": status, "path": args.Path, "events": len(doc.Events), "styles": len(doc.Styles)}, nil
 
 	case "subforge_get_document":
 		var args struct {
@@ -1069,7 +1099,7 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		return map[string]any{"font_count": len(usages), "fonts": usages}, nil
 
 	case "subforge_run_local_asr":
-		if s.asrEng == nil || s.audio == nil {
+		if s.asrEng == nil || s.audio == nil || len(s.audio.Samples) == 0 {
 			return nil, fmt.Errorf("ASR engine or audio track is not initialized")
 		}
 		var args struct {
@@ -1089,12 +1119,12 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 			args.ModelID = "qwen3-asr-0.6b-int8"
 		}
 		dev := mapDevice(args.Device)
-		aligner := true
+		aligner := false
 		if args.UseForcedAligner != nil {
 			aligner = *args.UseForcedAligner
 		}
 		opt := asr.TranscribeOptions{
-			ModelID:          args.ModelID,
+			ModelID: args.ModelID, LocalEndpoint: s.endpoint,
 			Device:           dev,
 			EnableVAD:        true,
 			EnableDiarize:    true,
@@ -1184,6 +1214,9 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		if err := os.MkdirAll(args.OutDir, 0o755); err != nil {
 			return nil, err
 		}
+		if rep == nil || !rep.Passed {
+			return nil, fmt.Errorf("未通过母版校验，已停止导出")
+		}
 		supPath := filepath.Join(args.OutDir, args.BaseName+".sup")
 		pesPath := filepath.Join(args.OutDir, args.BaseName+".pes")
 		muiPath := filepath.Join(args.OutDir, args.BaseName+".mui")
@@ -1214,15 +1247,7 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		files := []string{supPath, pesPath, muiPath}
 		if args.WriteBDN {
 			bdnDir := filepath.Join(args.OutDir, args.BaseName+"_bdn")
-			timeline := pgs.SampleTimeline(s.doc, opt)
-			var frames []pgs.RenderedFrame
-			for i := 0; i+1 < len(timeline); i++ {
-				midMS := int64((float64(timeline[i]) + 0.5) * 1000.0 / opt.FrameRate.Float64())
-				if rgba, rerr := s.renderer.RenderCanvasRGBA(s.doc, midMS, opt.CanvasWidth, opt.CanvasHeight); rerr == nil && len(rgba) > 0 {
-					frames = append(frames, pgs.RenderedFrame{StartFrame: timeline[i], EndFrame: timeline[i+1], RGBA: rgba})
-				}
-			}
-			if err := pgs.WriteBDNXML(bdnDir, args.BaseName+".xml", frames, pgs.FastGoQuantizer{}, opt); err != nil {
+			if err := pgs.WriteDocumentBDN(bdnDir, args.BaseName+".xml", s.doc, s.renderer, opt); err != nil {
 				return nil, err
 			}
 			files = append(files, filepath.Join(bdnDir, args.BaseName+".xml"))

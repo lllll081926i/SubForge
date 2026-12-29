@@ -106,11 +106,11 @@ func singleImportConvertBody(store *app.Store) {
 
 	DialogFooter(s.SpaceBetween, func() {
 		mui.Row().Style(s.Gap(6)).Children(func() {
-			mui.Button("💿 直接导出 .sup…").Tooltip("将当前字幕渲染并导出为 Blu-ray PGS .sup 文件").Style(StyleGhostBtn).OnClick(func() {
+			mui.Button("直接导出 .sup…").Tooltip("将当前字幕渲染并导出为 Blu-ray PGS .sup 文件").Style(StyleGhostBtn).OnClick(func() {
 				store.IOModalOpen.Set(false)
 				store.BrowseExportSUP(false)
 			})
-			mui.Button("📦 多规格批量导出 →").Tooltip("一次生成 720p / 1080p / 4K · ASS / SUP / 16:9 SRT").Style(StyleFlatBtn).OnClick(func() {
+			mui.Button("多规格批量导出 →").Tooltip("一次生成 720p / 1080p / 4K · ASS / SUP / 16:9 SRT").Style(StyleFlatBtn).OnClick(func() {
 				store.IOActiveMode.Set(1)
 			})
 		})
@@ -202,7 +202,7 @@ func batchExportSheetBody(store *app.Store) {
 				if store.ExportBusy.Get() {
 					mui.Button("正在后台导出…").Style(StyleGhostBtn)
 				} else {
-					mui.Button("🚀 一键导出全部规格").Style(StyleAccentBtn).OnClick(func() {
+					mui.Button("一键导出全部规格").Style(StyleAccentBtn).OnClick(func() {
 						store.StartBatchExportAsync()
 					})
 				}

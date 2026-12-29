@@ -40,18 +40,18 @@ const (
 
 // DialogControl describes a single control passed by a Lua script to aegisub.dialog.display().
 type DialogControl struct {
-	Class   ControlClass
-	Name    string
-	Label   string
-	X, Y    int
-	Width   int
-	Height  int
-	Hint    string
-	Value   any // string, int, float64, bool
-	Items   []string
-	Min     float64
-	Max     float64
-	Step    float64
+	Class  ControlClass
+	Name   string
+	Label  string
+	X, Y   int
+	Width  int
+	Height int
+	Hint   string
+	Value  any // string, int, float64, bool
+	Items  []string
+	Min    float64
+	Max    float64
+	Step   float64
 }
 
 // DialogRequest is emitted by Lua scripts and rendered natively via MyGo UI.
@@ -82,12 +82,12 @@ type ScriptMeta struct {
 
 // Engine hosts LuaJIT 2.1 (via purego lua51.dll) plus trusted built-in Automation 4 macros.
 type Engine struct {
-	mu           sync.Mutex
-	lib          media.LibraryHandle
-	hasLuaJIT    bool
-	trustedHash  map[string]bool
-	scripts      []ScriptMeta
-	scriptsDir   string
+	mu          sync.Mutex
+	lib         media.LibraryHandle
+	hasLuaJIT   bool
+	trustedHash map[string]bool
+	scripts     []ScriptMeta
+	scriptsDir  string
 
 	// LuaJIT 2.1 C API functions
 	fnNewState     func() uintptr
@@ -177,26 +177,37 @@ func (e *Engine) registerBuiltinCatalog() {
 			Trusted:     true,
 			BuiltinID:   "kara-templater",
 		},
-		{
-			Name:        "l0.DependencyControl 兼容层",
-			Description: "管理社区 Lua/MoonScript 脚本依赖与更新（支持 unanimated / arch1t3cht）",
-			Author:      "TypesettingTools Compat",
-			Version:     "0.6.4",
-			UsesDepCtrl: true,
-			Trusted:     true,
-			BuiltinID:   "depctrl",
-		},
-		{
-			Name:        "arch.PerspectiveMotion 兼容宏",
-			Description: "Mocha PowerPin 四角透视运动追踪批处理宏",
-			Author:      "arch1t3cht Compat",
-			Version:     "1.4",
-			IsMoon:      true,
-			UsesDepCtrl: true,
-			Trusted:     true,
-			BuiltinID:   "perspective-motion",
-		},
 	}
+}
+
+func (e *Engine) RunSelected(doc *ass.Document, ids []uint64, index int, mode string, blur float64) (string, error) {
+	scripts := e.Scripts()
+	if index < 0 || index >= len(scripts) {
+		return "", fmt.Errorf("请选择脚本")
+	}
+	sc := scripts[index]
+	if sc.BuiltinID == "kara-templater" {
+		count := e.runKara(doc, blur, "#53D6BA", mode)
+		return fmt.Sprintf("已生成 %d 行特效", count), nil
+	}
+	if sc.IsMoon {
+		return "", fmt.Errorf("请先将 MoonScript 编译为 Lua")
+	}
+	if !sc.Trusted {
+		return "", fmt.Errorf("请先检查脚本并授予信任")
+	}
+	src, err := os.ReadFile(sc.Path)
+	if err != nil {
+		return "", err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(src)) != sc.SHA256 {
+		return "", fmt.Errorf("脚本已变更，请重新加载并确认信任")
+	}
+	res, err := e.RunAutomation4Script(doc, ids, string(src), true, map[string]any{"blur": blur, "mode": mode})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s 执行完成 · %d 行", sc.Name, res.EventsAfter), nil
 }
 
 func (e *Engine) Scripts() []ScriptMeta {
@@ -291,6 +302,9 @@ func SampleDialogForScript(meta ScriptMeta) DialogRequest {
 // RunKaraTemplater executes a native compatible karaoke template pass on doc,
 // expanding karaoke lines with \k/\kf into layered highlighted syllable effects.
 func (e *Engine) RunKaraTemplater(doc *ass.Document, blur float64, highlightHex string) int {
+	return e.runKara(doc, blur, highlightHex, "syl")
+}
+func (e *Engine) runKara(doc *ass.Document, blur float64, highlightHex, mode string) int {
 	generated := 0
 	var out []*ass.Event
 	for _, ev := range doc.Events {
@@ -302,20 +316,32 @@ func (e *Engine) RunKaraTemplater(doc *ass.Document, blur float64, highlightHex 
 		ev.IsComment = true
 		ev.Effect = "karaoke"
 
-		// Emit stylized glow underlayer + highlighted syllable foreground
+		raw := ev.RawText
+		prefix, syllables := ass.ParseKaraokeSyllables(raw, ev.StartMS, ev.EndMS)
+		if len(syllables) > 0 && (strings.Contains(mode, "char") || strings.Contains(mode, "line")) {
+			var text strings.Builder
+			for _, syl := range syllables {
+				text.WriteString(syl.Text)
+			}
+			if strings.Contains(mode, "line") {
+				raw = ass.FormatKaraokeSyllables(prefix, []ass.KaraokeSyllable{{Kind: "kf", DurCS: int(ev.DurationMS() / 10), Text: text.String()}})
+			} else {
+				raw = prefix + ass.EnsureKaraokeSyllables(text.String(), ev.StartMS, ev.EndMS)
+			}
+		}
 		glow := ev.Clone()
 		glow.ID = ass.NewEventID()
 		glow.IsComment = false
 		glow.Effect = "fx"
 		glow.Layer = ev.Layer
-		glow.RawText = ass.SetOrReplaceTag(ev.RawText, "blur", fmt.Sprintf("%.1f", blur))
+		glow.RawText = ass.SetOrReplaceTag(raw, "blur", fmt.Sprintf("%.1f", blur))
 
 		fg := ev.Clone()
 		fg.ID = ass.NewEventID()
 		fg.IsComment = false
 		fg.Effect = "fx"
 		fg.Layer = ev.Layer + 1
-		fg.RawText = ass.SetOrReplaceTag(ev.RawText, "2c", hexToAssColor(highlightHex))
+		fg.RawText = ass.SetOrReplaceTag(raw, "2c", hexToAssColor(highlightHex))
 
 		out = append(out, glow, fg)
 		generated += 2
@@ -376,7 +402,7 @@ func (e *Engine) RunAutomation4Script(doc *ass.Document, selectedIDs []uint64, s
 		activeLuaBridgeMu.Unlock()
 	}()
 	const luaGlobalsIndex = -10002
-	e.fnPushCClosure(L, luaDialogBridgeCallbackPtr, 0)
+	e.fnPushCClosure(L, luaDialogBridgeCallbackPtr(), 0)
 	cbName := append([]byte("_subforge_dialog_cb"), 0)
 	e.fnSetField(L, luaGlobalsIndex, &cbName[0])
 
@@ -812,37 +838,39 @@ var (
 	activeLuaBridge   *luaCallbackBridge
 )
 
-var luaDialogBridgeCallbackPtr = purego.NewCallback(func(L uintptr) int32 {
-	activeLuaBridgeMu.Lock()
-	br := activeLuaBridge
-	activeLuaBridgeMu.Unlock()
-	if br == nil || br.handler == nil || br.engine == nil {
-		return 0
-	}
-	reqJSON := br.engine.readLuaString(L, 1)
-	var req DialogRequest
-	_ = json.Unmarshal([]byte(reqJSON), &req)
-	res := br.handler(req)
-
-	var luaTbl strings.Builder
-	luaTbl.WriteString("{")
-	if res.Button != "" {
-		fmt.Fprintf(&luaTbl, "__button=%q,", res.Button)
-	}
-	for k, v := range res.Values {
-		switch val := v.(type) {
-		case string:
-			fmt.Fprintf(&luaTbl, "[%q]=%q,", k, val)
-		case bool:
-			fmt.Fprintf(&luaTbl, "[%q]=%v,", k, val)
-		case float64:
-			fmt.Fprintf(&luaTbl, "[%q]=%v,", k, val)
-		case int:
-			fmt.Fprintf(&luaTbl, "[%q]=%d,", k, val)
+var luaDialogBridgeCallbackPtr = sync.OnceValue(func() uintptr {
+	return purego.NewCallback(func(L uintptr) uintptr {
+		activeLuaBridgeMu.Lock()
+		br := activeLuaBridge
+		activeLuaBridgeMu.Unlock()
+		if br == nil || br.handler == nil || br.engine == nil {
+			return 0
 		}
-	}
-	luaTbl.WriteString("}")
-	out := []byte(luaTbl.String())
-	br.engine.fnPushLString(L, &out[0], uintptr(len(out)))
-	return 1
+		reqJSON := br.engine.readLuaString(L, 1)
+		var req DialogRequest
+		_ = json.Unmarshal([]byte(reqJSON), &req)
+		res := br.handler(req)
+
+		var luaTbl strings.Builder
+		luaTbl.WriteString("{")
+		if res.Button != "" {
+			fmt.Fprintf(&luaTbl, "__button=%q,", res.Button)
+		}
+		for k, v := range res.Values {
+			switch val := v.(type) {
+			case string:
+				fmt.Fprintf(&luaTbl, "[%q]=%q,", k, val)
+			case bool:
+				fmt.Fprintf(&luaTbl, "[%q]=%v,", k, val)
+			case float64:
+				fmt.Fprintf(&luaTbl, "[%q]=%v,", k, val)
+			case int:
+				fmt.Fprintf(&luaTbl, "[%q]=%d,", k, val)
+			}
+		}
+		luaTbl.WriteString("}")
+		out := []byte(luaTbl.String())
+		br.engine.fnPushLString(L, &out[0], uintptr(len(out)))
+		return 1
+	})
 })

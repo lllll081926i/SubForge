@@ -5,6 +5,7 @@ package app
 
 import (
 	"errors"
+	"golang.org/x/sys/windows"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -13,10 +14,10 @@ import (
 )
 
 var (
-	modComdlg32        = syscall.NewLazyDLL("comdlg32.dll")
-	procGetOpenFileW   = modComdlg32.NewProc("GetOpenFileNameW")
-	procGetSaveFileW   = modComdlg32.NewProc("GetSaveFileNameW")
-	procCommDlgExtErr  = modComdlg32.NewProc("CommDlgExtendedError")
+	modComdlg32       = syscall.NewLazyDLL("comdlg32.dll")
+	procGetOpenFileW  = modComdlg32.NewProc("GetOpenFileNameW")
+	procGetSaveFileW  = modComdlg32.NewProc("GetSaveFileNameW")
+	procCommDlgExtErr = modComdlg32.NewProc("CommDlgExtendedError")
 )
 
 const (
@@ -130,4 +131,20 @@ func runWinFileDialog(save bool, title, defaultName, defaultExt string, filters 
 		return "", errors.New("Windows 文件对话框调用失败")
 	}
 	return syscall.UTF16ToString(buf), nil
+}
+
+func ConfirmProjectChange(s *Store) bool {
+	text, _ := syscall.UTF16PtrFromString("是否保存当前工程的修改？\n选择“否”放弃修改，选择“取消”返回编辑。")
+	title, _ := syscall.UTF16PtrFromString("SubForge · 未保存的修改")
+	answer, err := windows.MessageBox(0, text, title, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON3)
+	if err != nil {
+		return false
+	}
+	switch answer {
+	case 6:
+		return s.SaveFromUI(false)
+	case 7:
+		return true
+	}
+	return false
 }

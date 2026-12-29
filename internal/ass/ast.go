@@ -285,9 +285,17 @@ func ParseTimestamp(s string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if h < 0 || m < 0 || m > 59 || sec < 0 || sec > 59 || len(secParts) > 2 {
+		return 0, fmt.Errorf("时间戳超出范围 %q", s)
+	}
 	var ms int64
 	if len(secParts) > 1 {
 		frac := secParts[1]
+		for _, ch := range frac {
+			if ch < '0' || ch > '9' {
+				return 0, fmt.Errorf("时间戳无效 %q", s)
+			}
+		}
 		switch len(frac) {
 		case 0:
 			ms = 0
@@ -360,7 +368,9 @@ func Parse(r io.Reader) (*Document, error) {
 	firstLine := true
 	seenSection := map[string]bool{}
 
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		// CVE-2026-92705 (GHSA-67hq-5vgg-6f23): sanitize embedded NUL bytes in ASS metadata & headers
 		line := strings.ReplaceAll(scanner.Text(), "\x00", "")
 		if firstLine {
@@ -407,14 +417,16 @@ func Parse(r io.Reader) (*Document, error) {
 				eventFormat = splitTrim(trimmed[len("Format:"):])
 			} else if strings.HasPrefix(trimmed, "Dialogue:") {
 				ev, err := parseEvent(trimmed[len("Dialogue:"):], eventFormat, false)
-				if err == nil {
-					doc.Events = append(doc.Events, ev)
+				if err != nil {
+					return nil, fmt.Errorf("第 %d 行字幕解析失败：%w", lineNo, err)
 				}
+				doc.Events = append(doc.Events, ev)
 			} else if strings.HasPrefix(trimmed, "Comment:") {
 				ev, err := parseEvent(trimmed[len("Comment:"):], eventFormat, true)
-				if err == nil {
-					doc.Events = append(doc.Events, ev)
+				if err != nil {
+					return nil, fmt.Errorf("第 %d 行字幕解析失败：%w", lineNo, err)
 				}
+				doc.Events = append(doc.Events, ev)
 			}
 
 		case "Aegisub Extradata":
@@ -559,10 +571,10 @@ func parseEvent(payload string, format []string, isComment bool) (*Event, error)
 	}
 	// Preserve commas inside the final Text column using SplitN
 	vals := strings.SplitN(strings.TrimLeft(payload, " "), ",", len(format))
+	if len(vals) < len(format) {
+		return nil, fmt.Errorf("需要 %d 列，实际 %d 列", len(format), len(vals))
+	}
 	for i, col := range format {
-		if i >= len(vals) {
-			break
-		}
 		rawVal := vals[i]
 		v := strings.TrimSpace(rawVal)
 		switch strings.ToLower(col) {

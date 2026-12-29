@@ -91,7 +91,7 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 		filepath.Join(baseDir, "libs", "VSFilterMod.dll"),
 		filepath.Join(baseDir, "VSFilterMod.dll"),
 	)
-	libassPath := findFirst(
+	libassPath := findFirst(filepath.Join(baseDir, "libs", "libass-9.dll"),
 		filepath.Join(baseDir, "libs", "libass.dll"),
 		filepath.Join(baseDir, "libass.dll"),
 		"/usr/lib/x86_64-linux-gnu/libass.so.9",
@@ -102,20 +102,12 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 		filepath.Join(baseDir, "lua51.dll"),
 		"/usr/lib/x86_64-linux-gnu/libluajit-5.1.so.2",
 	)
-	sherpaPath := findExec("sherpa-onnx-offline", "sherpa-onnx-offline.exe")
-	if sherpaPath == "" {
-		sherpaPath = findFirst(
-			filepath.Join(baseDir, "libs", "sherpa-onnx-c-api.dll"),
-			filepath.Join(baseDir, "libs", "sherpa-onnx-offline.exe"),
-		)
-	}
+	sherpaPath := findFirst(filepath.Join(baseDir, "libs", "sherpa-onnx-c-api.dll"))
 	qwenModelDir := filepath.Join(baseDir, "models", "qwen3-asr-0.6b-int8")
-	qwenPath := findFirst(
-		filepath.Join(qwenModelDir, "encoder.int8.onnx"),
-		filepath.Join(qwenModelDir, "model.int8.onnx"),
-		filepath.Join(qwenModelDir, "tokens.txt"),
-	)
-
+	qwenPath := ""
+	if modelReady(qwenModelDir) {
+		qwenPath = qwenModelDir
+	}
 	rep.Components = []ComponentStatus{
 		{
 			Name:        "FFmpeg / FFprobe (硬件视频解码 + 音频抽轨)",
@@ -142,7 +134,7 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 			Category:    "renderer",
 			Installed:   libassPath != "",
 			FoundPath:   libassPath,
-			TargetPath:  filepath.Join(baseDir, "libs", "libass.dll"),
+			TargetPath:  filepath.Join(baseDir, "libs", "libass-9.dll"),
 			Fallback:    "已启用 SubForge 内置纯 Go TrueType + 描边/阴影/模糊光栅化器",
 			DownloadURL: "https://github.com/libass/libass/releases",
 			Hint:        "可选：放入 64 位 libass.dll 至 libs/ 目录用于极致复杂 \\p 矢量绘图渲染",
@@ -158,14 +150,14 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 			Hint:        "可选：放入 64 位 lua51.dll 至 libs/ 目录以启用原生 LuaJIT 加速",
 		},
 		{
-			Name:        "sherpa-onnx / ONNX Runtime (DirectML / CUDA)",
+			Name:        "sherpa-onnx / ONNX Runtime (CPU)",
 			Category:    "asr",
 			Installed:   sherpaPath != "",
 			FoundPath:   sherpaPath,
-			TargetPath:  filepath.Join(baseDir, "libs", "sherpa-onnx-offline.exe"),
+			TargetPath:  filepath.Join(baseDir, "libs", "sherpa-onnx-c-api.dll"),
 			Fallback:    "支持直连本地 Qwen3-ASR / vLLM / Ollama OpenAI-Compatible HTTP 端点",
 			DownloadURL: "https://github.com/k2-fsa/sherpa-onnx/releases",
-			Hint:        "可选：下载 sherpa-onnx Windows x64 DirectML/CUDA 版放入 libs/ 目录",
+			Hint:        "可选：下载 sherpa-onnx Windows x64 2.0.4 CPU 版放入 libs/ 目录",
 		},
 		{
 			Name:        "Qwen3-ASR-0.6B INT8 本地模型权重",
@@ -175,7 +167,7 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 			TargetPath:  qwenModelDir,
 			Fallback:    "在 ASR 面板填入本地 OpenAI 兼容语音服务地址（如 vLLM / whisper.cpp server）即可直接识别",
 			DownloadURL: "https://huggingface.co/Qwen/Qwen3-ASR-0.6B",
-			Hint:        "将 Qwen3-ASR-0.6B ONNX INT8 权重（encoder/decoder/tokens.txt）放入 models/qwen3-asr-0.6b-int8/",
+			Hint:        "将 Qwen3-ASR-0.6B ONNX INT8 权重（conv_frontend、encoder、decoder 和 tokenizer 目录）放入 models/qwen3-asr-0.6b-int8/",
 		},
 	}
 	return rep

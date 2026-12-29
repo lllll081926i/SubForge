@@ -158,7 +158,7 @@ func TestRealFFmpegVideoDecodingHDRAndKeyframes(t *testing.T) {
 	cmd2 := exec.Command("ffmpeg", "-y", "-v", "error",
 		"-f", "lavfi", "-i", "color=c=0x224488:s=640x360:r=24:d=1",
 		"-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
-		"-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
+		"-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc", "-x265-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
 		hdrMKV,
 	)
 	if out, err := cmd2.CombinedOutput(); err == nil {

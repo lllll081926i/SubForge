@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -138,7 +139,7 @@ func TestRealLocalHTTPQwen3ASRWAVMultipartAndAcousticDiarization(t *testing.T) {
 	}
 }
 
-func TestLocalASRPipelineFallbackDemo(t *testing.T) {
+func TestLocalASRNoModelOrSilence(t *testing.T) {
 	eng := asr.NewEngine(t.TempDir())
 	track := media.NewDemoAudioTrack(12.0)
 	opt := asr.TranscribeOptions{
@@ -151,8 +152,27 @@ func TestLocalASRPipelineFallbackDemo(t *testing.T) {
 		TargetStyle:      "ASR_Track",
 	}
 	segs, err := eng.Transcribe(context.Background(), track.Samples, track.SampleRate, opt, nil)
-	if err != nil || len(segs) == 0 {
-		t.Fatalf("fallback VAD+ASR failed: len=%d err=%v", len(segs), err)
+	if err == nil || len(segs) != 0 {
+		t.Fatal("缺失模型时不能生成文本")
+	}
+	segs, err = eng.Transcribe(context.Background(), make([]float32, 16000), 16000, opt, nil)
+	if err != nil || len(segs) != 0 {
+		t.Fatal("静音转写异常", err)
+	}
+}
+func TestNativeQwen(t *testing.T) {
+	wav := os.Getenv("SUBFORGE_ES_WAV")
+	if wav == "" {
+		t.Skip("需提供模型附带的 es1.wav")
+	}
+	samples, err := media.ExtractPCM16kMono(wav)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segs, err := asr.NewEngine("models").Transcribe(context.Background(), samples, 16000, asr.TranscribeOptions{}, nil)
+	t.Log(segs)
+	if err != nil || len(segs) == 0 || !strings.Contains(strings.ToLower(segs[0].Text), "prenda") {
+		t.Fatal("语音识别失败", err)
 	}
 }
 
@@ -206,5 +226,23 @@ func TestLongAudioChunkedConcurrentASRAndMirrors(t *testing.T) {
 	cnURL := asr.MirrorURLForModel(spec, "modelscope")
 	if !strings.Contains(cnURL, "modelscope.cn/models/Qwen/Qwen3-ASR-0.6B") {
 		t.Fatalf("unexpected ModelScope CN mirror URL: %s", cnURL)
+	}
+}
+
+func TestIncompleteModelAndShortChunks(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(dir+"/qwen3-asr-0.6b-int8", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if asr.NewEngine(dir).Catalog()[0].Installed {
+		t.Fatal("空模型目录标记为已安装")
+	}
+	pcm := make([]float32, 16000*3)
+	for i := range pcm {
+		pcm[i] = 0.5
+	}
+	chunks := asr.SplitAudioIntoChunks(pcm, 16000, asr.InferenceConfig{ChunkSec: 1})
+	if len(chunks) < 3 || len(chunks) > 6 {
+		t.Fatalf("切片步长无效 %d", len(chunks))
 	}
 }

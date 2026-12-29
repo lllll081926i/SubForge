@@ -12,6 +12,8 @@ import (
 	mui "github.com/egoist/mygo/ui"
 
 	"github.com/subforge/subforge/internal/app"
+	"github.com/subforge/subforge/internal/asr"
+	"github.com/subforge/subforge/internal/ass"
 	"github.com/subforge/subforge/internal/ui"
 )
 
@@ -92,11 +94,16 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	// 3. Switch to Scenarist SUP Mastering Studio and trigger Auto-Fix
 	store.ActiveTab.Set(2)
 	tester.Frame()
-	if !tester.HasText("大金过水与 SDR/HDR 母版") {
+	if !tester.HasText("SDR / HDR 母版") {
 		t.Fatalf("expected Scenarist Mastering Studio header")
 	}
-	if err := tester.Click("智能过水降级"); err != nil {
+	if err := tester.Click("优化码率"); err != nil {
 		t.Fatalf("click Scenarist Auto-Fix failed: %v", err)
+	}
+	until := time.Now().Add(3 * time.Minute)
+	for store.ExportBusy.Peek() && time.Now().Before(until) {
+		tester.Frame()
+		time.Sleep(time.Millisecond * 25)
 	}
 	if rep := store.SUPReport.Peek(); rep == nil || rep.DisplaySetCount == 0 {
 		t.Fatalf("expected non-empty Scenarist verify report after auto-fix")
@@ -108,15 +115,17 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	if !tester.HasText("本地离线 ASR") {
 		t.Fatalf("expected Local ASR Studio header")
 	}
-	if !tester.HasText("AI-Native 协议枢纽") {
+	if !tester.HasText("协作与自动化") {
 		t.Fatalf("expected AI-Native live MCP Hub card in Studio 4")
 	}
-	if err := tester.Click("开始离线转写并生成字幕轨"); err != nil {
+	if err := tester.Click("开始转写"); err != nil {
 		t.Fatalf("click Start ASR failed: %v", err)
 	}
-	if len(store.ASRSegments.Peek()) == 0 {
-		t.Fatalf("expected local ASR to produce transcript segments")
+	if len(store.ASRSegments.Peek()) != 0 || store.ASRRunning.Peek() {
+		t.Fatal("演示音轨不能产生转写结果")
 	}
+	store.ASRSegments.Set([]asr.TranscriptSegment{{StartMS: 100, EndMS: 1100, Text: "待校对片段"}})
+	tester.Frame()
 	beforeASRCommit := len(store.Doc.Events)
 	if err := tester.Click("写入字幕轨"); err != nil {
 		t.Fatalf("click Commit ASR failed: %v", err)
@@ -145,7 +154,25 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 			},
 		},
 	})
-	resp, err := http.Post("http://"+addr+"/mcp", "application/json", bytes.NewReader(rpcBody))
+	var resp *http.Response
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, err = http.Post("http://"+addr+"/mcp", "application/json", bytes.NewReader(rpcBody))
+	}()
+	deadline := time.After(8 * time.Second)
+waitHTTP:
+	for {
+		select {
+		case <-done:
+			break waitHTTP
+		case <-deadline:
+			t.Fatal("MCP 超时")
+		default:
+			tester.Frame()
+			time.Sleep(time.Millisecond)
+		}
+	}
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("live HTTP MCP POST failed: err=%v resp=%v", err, resp)
 	}
@@ -175,7 +202,7 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	if !tester.HasText("Lua Automation 4 兼容引擎") {
 		t.Fatalf("expected Lua Automation 4 modal dialog to open")
 	}
-	if err := tester.Click("▶ 在 LuaJIT 事务中执行"); err != nil {
+	if err := tester.Click("运行所选脚本"); err != nil {
 		t.Fatalf("click Execute Lua Macro failed: %v", err)
 	}
 	if store.LuaModalOpen.Peek() {
@@ -206,13 +233,17 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	if !store.IsPlaying.Peek() {
 		t.Fatalf("expected IsPlaying=true after StartPlayback")
 	}
-	time.Sleep(160 * time.Millisecond)
+	deadlinePlay := time.Now().Add(3 * time.Second)
+	for store.CurrentMS.Peek() <= beforeMS && time.Now().Before(deadlinePlay) {
+		time.Sleep(10 * time.Millisecond)
+		tester.Frame()
+	}
 	store.StopPlayback()
 	if store.IsPlaying.Peek() {
 		t.Fatalf("expected IsPlaying=false after StopPlayback")
 	}
 	if store.CurrentMS.Peek() <= beforeMS {
-		t.Logf("note: playback frame advance check before=%d after=%d (synthetic video)", beforeMS, store.CurrentMS.Peek())
+		t.Fatalf("playback frame advance check before=%d after=%d (synthetic video)", beforeMS, store.CurrentMS.Peek())
 	}
 
 	// 10. Style Manager modal open + edit + save (including 1-9 numpad alignment)
@@ -225,7 +256,7 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	store.StyleFontSize.Set(68)
 	store.StyleAlignment.Set(8)
 	store.StyleBold.Set(true)
-	if err := tester.Click("💾 保存样式"); err != nil {
+	if err := tester.Click("保存样式"); err != nil {
 		t.Fatalf("click Save Style failed: %v", err)
 	}
 	st := store.Doc.FindStyle("Default")
@@ -242,7 +273,7 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	store.FindQuery.Set("SubForge")
 	store.FindReplacement.Set("SubForgePro")
 	store.FindScope.Set("text")
-	if err := tester.Click("🔁 全部替换"); err != nil {
+	if err := tester.Click("全部替换"); err != nil {
 		t.Fatalf("click Replace All failed: %v", err)
 	}
 	store.FindModalOpen.Set(false)
@@ -261,8 +292,25 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 
 	// 13. Export real .sup -> Drop external .sup via HandleDroppedPath -> Verify reverse inspection
 	expDir := t.TempDir()
+	original := store.Doc.String()
+	store.SUPMaxBitrate.Set(1)
+	if err := store.ExportScenaristBundle(expDir); err == nil {
+		t.Fatal("不应交付超限母版")
+	}
+	if files, _ := filepath.Glob(filepath.Join(expDir, "*")); len(files) != 0 {
+		t.Fatal("超限时写入了文件")
+	}
+	store.SUPMaxBitrate.Set(12000)
+	store.NewBlankProject()
+	if err := store.History.Commit(store.Doc, "添加静态测试对白", func(d *ass.Document) error {
+		d.Events = []*ass.Event{{ID: ass.NewEventID(), StartMS: 1200, EndMS: 4100, Style: "Default", RawText: "审核母版"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.RefreshDerived()
 	if err := store.ExportScenaristBundle(expDir); err != nil {
-		t.Fatalf("ExportScenaristBundle failed: %v", err)
+		t.Fatal(err)
 	}
 	supFiles, _ := filepath.Glob(filepath.Join(expDir, "*.sup"))
 	if len(supFiles) == 0 {
@@ -275,6 +323,10 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 		t.Fatalf("expected dropping .sup to switch to Mastering Studio (tab 2), got %d", store.ActiveTab.Peek())
 	}
 
+	if _, _, err := store.ImportSubtitleFromText(original); err != nil {
+		t.Fatal(err)
+	}
+	store.SelectEvent(store.Doc.Events[0].ID)
 	// 14. Atomic crash-recovery Autosave snapshot
 	snapPath, err := store.TriggerAutosave()
 	if err != nil || snapPath == "" {

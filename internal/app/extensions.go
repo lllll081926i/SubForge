@@ -29,51 +29,17 @@ func formatVideoSummary(m media.VideoMeta) string {
 
 // OpenSubtitleFile loads a real .ass/.ssa/.srt/.lrc file from disk into the active studio.
 func (s *Store) OpenSubtitleFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	var doc *ass.Document
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".srt", ".vtt":
-		doc, err = ass.ParseSRT(f)
-	case ".lrc":
-		doc, err = ass.ParseLRC(f)
-	default:
-		doc, err = ass.Parse(f)
-	}
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.Doc = doc
-	s.History = ass.NewHistory(120)
-	s.mu.Unlock()
-
-	if len(doc.Events) > 0 {
-		s.SelectedID.Set(doc.Events[0].ID)
-		s.EditText.Set(doc.Events[0].RawText)
-		s.CurrentMS.Set(doc.Events[0].StartMS)
-	}
-	s.ProjectTitle.Set(fmt.Sprintf("%s · %d 行字幕", filepath.Base(path), len(doc.Events)))
-	s.Folds = nil
-	s.LoadScriptPropertiesToEditor()
-	s.CheckVideoScriptSync()
-	s.RefreshDerived()
-	s.RefreshVideoFrame()
-	if refs := doc.ReferencedAutomationScripts(); len(refs) > 0 {
-		s.Notify(fmt.Sprintf("🛡 CVE-2026-92705 防护：已拦截 %d 个字幕附带脚本（%s），未自动加载", len(refs), strings.Join(refs, ", ")))
-	} else {
-		s.Notify("✓ 已加载字幕文件: " + filepath.Base(path))
-	}
-	return nil
+	_, _, err := s.ImportSubtitleFromFile(path)
+	return err
 }
 
 // SaveSubtitleFile writes the current ASS document losslessly to .ass or exports .srt.
 func (s *Store) SaveSubtitleFile(path string) error {
 	s.FlushActiveEdit()
+	if strings.EqualFold(filepath.Ext(path), ".ass") {
+		_, err := s.writeProjectToPath(path)
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -95,14 +61,77 @@ func (s *Store) SaveSubtitleFile(path string) error {
 	return nil
 }
 
-// OpenVideoFile probes and opens a real MKV/MP4/M2TS video with native hardware acceleration,
-// extracts its real audio stream for waveform/FFT/ASR, and updates the GPU preview pipeline.
-func (s *Store) OpenVideoFile(path string, hw media.HWAccelMode) error {
+type preparedVideo struct {
+	decoder *media.VideoDecoder
+	audio   *media.AudioTrack
+	warning error
+}
+
+func prepareVideo(path string, hw media.HWAccelMode, toneMap bool) (preparedVideo, error) {
 	vd, err := media.OpenVideoWithHWAccel(path, hw)
+	if err != nil {
+		return preparedVideo{}, err
+	}
+	vd.SetToneMapHDR(toneMap)
+	if _, err = vd.DecodeFrame(0); err != nil {
+		_ = vd.Close()
+		return preparedVideo{}, err
+	}
+	result := preparedVideo{decoder: vd, audio: media.NewAudioTrack(16000, nil)}
+	if len(vd.Meta().AudioStreams) > 0 {
+		pcm, err := media.ExtractPCM16kMono(path)
+		if err != nil || len(pcm) == 0 {
+			result.warning = fmt.Errorf("无法提取音轨 · %v", err)
+		} else {
+			result.audio = media.NewAudioTrack(16000, pcm)
+		}
+	}
+	return result, nil
+}
+
+func (s *Store) OpenVideoFile(path string, hw media.HWAccelMode) error {
+	s.mediaEpoch++
+	ready, err := prepareVideo(path, hw, s.VideoToneMap.Peek())
 	if err != nil {
 		return err
 	}
-	vd.SetToneMapHDR(s.VideoToneMap.Peek())
+	s.installVideo(path, ready)
+	return nil
+}
+
+// 新请求替代旧请求。后台只构建独立的解码器、音轨和波形。
+func (s *Store) loadVideo(path string) {
+	s.mediaEpoch++
+	ticket, tone := s.mediaEpoch, s.VideoToneMap.Peek()
+	s.Notify("正在读取片源 · " + filepath.Base(path))
+	go func() {
+		ready, err := prepareVideo(path, media.HWAccelAuto, tone)
+		s.DispatchUI(func() {
+			if ticket != s.mediaEpoch {
+				if ready.decoder != nil {
+					_ = ready.decoder.Close()
+				}
+				return
+			}
+			if err != nil {
+				s.Notify("加载视频失败 · " + err.Error())
+				return
+			}
+			s.installVideo(path, ready)
+		})
+	}()
+}
+
+func (s *Store) installVideo(path string, ready preparedVideo) {
+	vd := ready.decoder
+	s.StopPlayback()
+	s.CancelASR()
+	s.ASRSegments.Set(nil)
+	s.ASRProgress.Set(0)
+	s.ASRStage.Set("就绪")
+	s.Audio = ready.audio
+	s.demoAudio = nil
+	s.CurrentMS.Set(0)
 	old := s.Video
 	s.Video = vd
 	if old != nil {
@@ -111,7 +140,7 @@ func (s *Store) OpenVideoFile(path string, hw media.HWAccelMode) error {
 
 	m := vd.Meta()
 	s.VideoInfoSummary.Set(formatVideoSummary(m))
-	s.ProjectTitle.Set(fmt.Sprintf("%s · %dx%d · %.3ffps", filepath.Base(path), m.Width, m.Height, m.FPS()))
+	audioError := ready.warning
 	if m.IsHDR {
 		if strings.Contains(strings.ToLower(m.ColorTransfer), "arib") || strings.Contains(strings.ToLower(m.HDRFormat), "hlg") {
 			s.SourceRangeMode.Set(2) // HLG
@@ -122,18 +151,15 @@ func (s *Store) OpenVideoFile(path string, hw media.HWAccelMode) error {
 		s.SourceRangeMode.Set(0) // SDR BT.709
 	}
 
-	// Extract real 16 kHz mono PCM from first audio stream if available
-	if len(m.AudioStreams) > 0 {
-		if pcm, aerr := media.ExtractPCM16kMono(path); aerr == nil && len(pcm) > 0 {
-			s.Audio = media.NewAudioTrack(16000, pcm)
-		}
-	}
 	s.InvalidateVideoFrameCache()
 	s.CheckVideoScriptSync()
 	s.RefreshVideoFrame()
 	s.RefreshDerived()
-	s.Notify("✓ 已解析片源: " + formatVideoSummary(m))
-	return nil
+	if audioError != nil {
+		s.Notify(audioError.Error())
+	} else {
+		s.Notify("已打开 " + filepath.Base(path))
+	}
 }
 
 // NudgeActiveEvent shifts the active line's start/end boundaries by deltaMS inside an undoable transaction.
@@ -168,11 +194,9 @@ func (s *Store) StartMCPServer(addr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	srv := mcp.NewAttachedServer(s.Doc, s.History, s.Renderer, s.Lua, s.ASR, s.Audio, func(action string) {
+	srv := mcp.NewAttachedServer(s.Doc, s.History, s.Renderer, s.Lua, s.ASR, s.realAudio(), func(action string) {
 		act := action
 		s.DispatchUI(func() {
-			s.RefreshDerived()
-			s.RefreshVideoFrame()
 			entry := fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), act)
 			s.MCPAuditLog.Update(func(prev []string) []string {
 				next := append([]string{entry}, prev...)
@@ -181,9 +205,10 @@ func (s *Store) StartMCPServer(addr string) (string, error) {
 				}
 				return next
 			})
-			s.Notify("🤖 外部 AI 操作已同步: " + act)
+			s.Notify("MCP · " + act)
 		})
 	})
+	srv.WithWorkspace = s.withWorkspace
 	httpSrv := &http.Server{
 		Handler:           srv.HTTPHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -201,7 +226,7 @@ func (s *Store) StartMCPServer(addr string) (string, error) {
 	actualAddr := ln.Addr().String()
 	s.MCPAddr.Set(actualAddr)
 	s.MCPEnabled.Set(true)
-	s.MCPStatus.Set(fmt.Sprintf("🟢 运行中 http://%s/mcp (20 项工具 · 与当前窗口实时双向同步)", actualAddr))
+	s.MCPStatus.Set(fmt.Sprintf("运行中 http://%s/mcp", actualAddr))
 
 	go func() {
 		_ = httpSrv.Serve(ln)
@@ -225,4 +250,58 @@ func (s *Store) StopMCPServer() {
 	}
 	s.MCPEnabled.Set(false)
 	s.MCPStatus.Set("已停止 · 点击「启动实时 MCP 服务」即可开放外部 AI 实时协同")
+}
+
+// 把外部操作排入与编辑器相同的事件队列，始终读取活动工程。
+func (s *Store) withWorkspace(ctx context.Context, fn func(*mcp.Workspace) error) error {
+	done := make(chan error, 1)
+	s.DispatchUI(func() {
+		select {
+		case <-s.closing:
+			done <- context.Canceled
+			return
+		default:
+		}
+		if ctx.Err() != nil {
+			done <- ctx.Err()
+			return
+		}
+		s.FlushActiveEdit()
+		ws := &mcp.Workspace{Doc: s.Doc, History: s.History, Audio: s.realAudio(), Path: s.ActiveFilePath.Peek(), Endpoint: s.ASRLocalEndpoint.Peek()}
+		before := s.Doc.Version
+		if err := fn(ws); err != nil {
+			done <- err
+			return
+		}
+		if ws.Doc != s.Doc {
+			if !s.CanReplace() {
+				done <- ErrDialogCancelled
+				return
+			}
+			path := ws.Path
+			title := filepath.Base(path)
+			if path == "" {
+				title = "Untitled.ass"
+			} else if !strings.EqualFold(filepath.Ext(path), ".ass") {
+				path = ""
+			}
+			s.installDocument(ws.Doc, title, path, path == "")
+			s.History = ws.History
+		} else if before == s.Doc.Version {
+			done <- nil
+			return
+		}
+		s.reconcileSelectionAfterHistory()
+		s.RefreshDerived()
+		s.RefreshVideoFrame()
+		done <- nil
+	})
+	select {
+	case err := <-done:
+		return err
+	case <-s.closing:
+		return context.Canceled
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

@@ -5,6 +5,7 @@ package media
 
 import (
 	"fmt"
+	"os/exec"
 
 	"github.com/ebitengine/purego"
 )
@@ -35,3 +36,5 @@ func (u *unixLib) Sym(name string) (uintptr, error) {
 func (u *unixLib) Close() error {
 	return purego.Dlclose(u.handle)
 }
+
+func hideProcess(cmd *exec.Cmd) {}

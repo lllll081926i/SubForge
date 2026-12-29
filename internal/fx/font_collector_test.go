@@ -2,6 +2,7 @@
 package fx
 
 import (
+	"golang.org/x/image/font/gofont/goregular"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,10 +17,13 @@ func TestCollectAndExportFonts_AndUUEncode(t *testing.T) {
 	}
 
 	doc := ass.SampleDocument()
-	// Use a font family guaranteed present on Linux/Windows dev systems (DejaVu Sans / Arial / Microsoft YaHei)
-	doc.Styles[0].Fontname = "DejaVu Sans"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Go-Regular.ttf"), goregular.TTF, 0644); err != nil {
+		t.Fatal(err)
+	}
+	doc.Styles[0].Fontname = "Go"
 	outDir := filepath.Join(t.TempDir(), "font_pack")
-	rep, err := CollectAndExportFonts(doc, outDir, true)
+	rep, err := CollectAndExportFonts(doc, outDir, true, dir)
 	if err != nil {
 		t.Fatalf("CollectAndExportFonts failed: %v", err)
 	}
@@ -32,7 +36,7 @@ func TestCollectAndExportFonts_AndUUEncode(t *testing.T) {
 	if len(rep.ExportedFiles) == 0 && len(rep.MissingFonts) == 0 {
 		t.Fatalf("expected at least one font accounted for in usages")
 	}
-	if len(rep.ExportedFiles) > 0 && rep.EmbeddedCount == 0 {
+	if rep.EmbeddedCount == 0 {
 		t.Fatalf("expected resolved font embedded into doc.Fonts when <= 8MB")
 	}
 }

@@ -31,14 +31,14 @@ func luaAutomationDialog(store *app.Store) {
 			s.PaddingY(8),
 			s.Align(s.Center),
 		).Children(func() {
-			mui.Text("🛡 安全防护 (CVE-2026-92705)：外部工程附带的 Lua 脚本默认受限，禁止静默执行 os.execute / io.popen。").Style(s.FontSize(11), s.TextColor(ColWarning))
+			mui.Text("外部脚本可以修改字幕。仅运行已检查并信任的脚本。").Style(s.FontSize(11), s.TextColor(ColWarning))
 		})
 		HairlineH()
 
 		// Installed Automation 4 Scripts List
-		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(6)).Children(func() {
+		mui.Column().Style(s.Width(s.Fill), s.MaxHeight(245), s.Overflow(s.Scroll), s.Padding(16), s.Gap(6)).Children(func() {
 			mui.Text("已注册 Automation 4 宏脚本").Style(StyleSectionLabel)
-			for _, sc := range store.Lua.Scripts() {
+			for i, sc := range store.Lua.Scripts() {
 				script := sc
 				mui.Row().Style(
 					s.Width(s.Fill),
@@ -47,17 +47,28 @@ func luaAutomationDialog(store *app.Store) {
 					s.PaddingY(4),
 				).Children(func() {
 					mui.Column().Style(s.Gap(2)).Children(func() {
-						mui.Text(script.Name + " (" + script.Version + ")").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(ColText))
+						mui.Text(script.Name+" ("+script.Version+")").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(ColText))
 						mui.Text(script.Description).Style(StyleMuted)
 					})
-					if script.Trusted {
-						Pill("已信任", ColSuccess)
-					} else {
+					mui.Dynamic(func() {
+						if store.LuaSelectedIdx.Get() == i {
+							Pill("当前脚本", ColAccent)
+						} else {
+							mui.Button("选用").Style(StyleGhostBtn).OnClick(func() { store.LuaSelectedIdx.Set(i) })
+						}
+					})
+					trusted := mui.NewSignal(script.Trusted)
+					mui.Dynamic(func() {
+						if trusted.Get() {
+							Pill("已信任", ColSuccess)
+							return
+						}
 						mui.Button("授予信任").Style(StyleWarnBtn).OnClick(func() {
 							store.Lua.TrustScript(script.SHA256)
-							store.Notify("已授予脚本信任: " + script.Name)
+							trusted.Set(true)
+							store.LuaSelectedIdx.Set(i)
 						})
-					}
+					})
 				})
 			}
 		})
@@ -65,10 +76,10 @@ func luaAutomationDialog(store *app.Store) {
 
 		// Modernized rendering of aegisub.dialog.display(cfg, buttons)
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {
-			mui.Text("aegisub.dialog.display 现代参数面板 (kara-templater)").Style(StyleSectionLabel)
+			mui.Text("模板参数").Style(StyleSectionLabel)
 
 			mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				mui.Text("展开粒度 (dropdown)").Style(StyleMuted)
+				mui.Text("展开粒度").Style(StyleMuted)
 				mui.Select(store.LuaModeParam, []string{
 					"音节级 (syl)",
 					"逐字级 (char)",
@@ -76,15 +87,15 @@ func luaAutomationDialog(store *app.Store) {
 				}).Label("展开粒度")
 			})
 
-			sliderRow("高斯模糊系数 (floatedit)", store.LuaBlurParam, 0, 10, "%.1f")
-			mui.Checkbox(store.LuaBDCheck, "生成后自动触发大金过水码率校验 (checkbox)")
+			sliderRow("高斯模糊系数", store.LuaBlurParam, 0, 10, "%.1f")
+			mui.Checkbox(store.LuaBDCheck, "运行后校验母版码率")
 		})
 
 		DialogFooter(s.End, func() {
 			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() {
 				store.LuaModalOpen.Set(false)
 			})
-			mui.Button("▶ 在 LuaJIT 事务中执行").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("运行所选脚本").Style(StyleAccentBtn).OnClick(func() {
 				store.RunLuaMacro()
 			})
 		})

@@ -563,10 +563,10 @@ func nativeFXInspector(store *app.Store) {
 					mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 						mui.Text("多模态 AI 副驾驶").Style(StyleSectionLabel)
 						mui.Button("VLM 看图自动打屏幕字").Style(StyleAccentBtn, s.Width(s.Fill)).OnClick(func() {
-							go func() { _, _ = store.RunVLMSignTypeset() }()
+							store.RunVLMSignTypeset()
 						})
 						mui.Button("AI 语义润色 & 控语速").Style(StyleGhostBtn, s.Width(s.Fill)).OnClick(func() {
-							go func() { _, _ = store.RunLLMPolishSelected() }()
+							store.RunLLMPolishSelected()
 						})
 					})
 					HairlineH()
@@ -581,7 +581,7 @@ func nativeFXInspector(store *app.Store) {
 							mui.Button("SFNT 缺字诊断").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("fonts") })
 						})
 						mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							mui.Button("📦 打包导出字体").Tooltip("收集工程所需 TTF/OTF 字体并生成清单至 exports/fonts_pack").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
+							mui.Button("打包导出字体").Tooltip("收集工程所需 TTF/OTF 字体并生成清单至 exports/fonts_pack").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
 								_, _ = store.ExportCollectedFonts("exports/fonts_pack", false)
 							})
 							mui.Button("导出透明 PNG").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { _, _ = store.ExportTransparentSubPNG("exports") })

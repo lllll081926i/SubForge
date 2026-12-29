@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // SubtitleFormat identifies supported subtitle file formats for auto-import and bidirectional conversion.
@@ -32,13 +33,14 @@ const (
 // SRTExportOptions configures ASS -> SRT/VTT conversion quality.
 // Note: SRT carries no PlayRes or aspect header and is always authored/rendered against canonical 16:9 proportions.
 type SRTExportOptions struct {
-	KeepBasicFormatting bool // Preserve \i1/\b1/\u1 as <i>/<b>/<u>
-	MergeOverlaps       bool // Merge simultaneous lines (same start/end) into multi-line cues
-	IncludeSpeakers     bool // Prefix Actor/Speaker name (or <v Actor> in VTT)
-	UTF8BOM             bool // Prepend UTF-8 BOM for Windows legacy players / Premiere / Jianying
-	Enforce16x9SafeWrap bool // Enforce canonical 16:9 safe line-width wrapping (ZH<=18 / EN<=42)
-	MaxZHPerLine        int  // Max CJK chars per line under 16:9 safe wrap (default 18)
-	MaxENPerLine        int  // Max Latin chars per line under 16:9 safe wrap (default 42)
+	WarnLongCue         func(int) // 超过两行的字幕数量，由调用方提示用户复核。
+	KeepBasicFormatting bool      // Preserve \i1/\b1/\u1 as <i>/<b>/<u>
+	MergeOverlaps       bool      // Merge simultaneous lines (same start/end) into multi-line cues
+	IncludeSpeakers     bool      // Prefix Actor/Speaker name (or <v Actor> in VTT)
+	UTF8BOM             bool      // Prepend UTF-8 BOM for Windows legacy players / Premiere / Jianying
+	Enforce16x9SafeWrap bool      // Enforce canonical 16:9 safe line-width wrapping (ZH<=18 / EN<=42)
+	MaxZHPerLine        int       // Max CJK chars per line under 16:9 safe wrap (default 18)
+	MaxENPerLine        int       // Max Latin chars per line under 16:9 safe wrap (default 42)
 }
 
 // ConvertOptions configures bidirectional file-to-file subtitle conversion.
@@ -268,6 +270,13 @@ func (d *Document) collectExportCues(opts SRTExportOptions, forVTT bool) []expor
 		if body == "" {
 			continue
 		}
+		if opts.IncludeSpeakers && strings.TrimSpace(ev.Actor) != "" {
+			if forVTT {
+				body = fmt.Sprintf("<v %s>%s", strings.TrimSpace(ev.Actor), body)
+			} else {
+				body = fmt.Sprintf("%s: %s", strings.TrimSpace(ev.Actor), body)
+			}
+		}
 		if opts.Enforce16x9SafeWrap {
 			maxZH := opts.MaxZHPerLine
 			if maxZH <= 0 {
@@ -281,17 +290,10 @@ func (d *Document) collectExportCues(opts SRTExportOptions, forVTT bool) []expor
 			parts := strings.Split(body, "\n")
 			wrappedParts := make([]string, 0, len(parts))
 			for _, part := range parts {
-				wrapped, _ := autoBreakEventText(part, maxZH, maxEN)
+				wrapped := wrapVisible(part, maxZH, maxEN)
 				wrappedParts = append(wrappedParts, strings.ReplaceAll(wrapped, `\N`, "\n"))
 			}
 			body = strings.Join(wrappedParts, "\n")
-		}
-		if opts.IncludeSpeakers && strings.TrimSpace(ev.Actor) != "" {
-			if forVTT {
-				body = fmt.Sprintf("<v %s>%s", strings.TrimSpace(ev.Actor), body)
-			} else {
-				body = fmt.Sprintf("%s: %s", strings.TrimSpace(ev.Actor), body)
-			}
 		}
 		cues = append(cues, exportCue{
 			startMS: ev.StartMS,
@@ -326,6 +328,17 @@ func (d *Document) collectExportCues(opts SRTExportOptions, forVTT bool) []expor
 			merged = append(merged, c)
 		}
 		cues = merged
+	}
+	if opts.Enforce16x9SafeWrap && opts.WarnLongCue != nil {
+		n := 0
+		for _, cue := range cues {
+			if strings.Count(cue.text, "\n") >= 2 {
+				n++
+			}
+		}
+		if n != 0 {
+			opts.WarnLongCue(n)
+		}
 	}
 	return cues
 }
@@ -672,4 +685,65 @@ func convertBasicHTMLToASS(s string) string {
 	s = html.UnescapeString(s)
 	s = strings.ReplaceAll(s, "\u00A0", `\h`)
 	return s
+}
+
+// 以可见字符计宽，保留格式标记的完整边界。
+func wrapVisible(body string, zh, en int) string {
+	var text []rune
+	var spans []string
+	for i := 0; i < len(body); {
+		if body[i] == '<' {
+			if j := strings.IndexByte(body[i:], '>'); j >= 0 {
+				tag := body[i : i+j+1]
+				if strings.HasPrefix(tag, "<v ") {
+					spans = append(spans, tag)
+					i += j + 1
+					continue
+				}
+				switch tag {
+				case "<i>", "<b>", "<u>", "</i>", "</b>", "</u>":
+					spans = append(spans, tag)
+					i += j + 1
+					continue
+				}
+			}
+		}
+		r, n := utf8.DecodeRuneInString(body[i:])
+		text = append(text, r)
+		spans = append(spans, string(r))
+		i += n
+	}
+	limit := en
+	switch DetectLineLanguage(string(text)) {
+	case LangZH, LangJA, LangKO:
+		limit = zh
+	}
+	if len(text) <= limit || limit < 1 {
+		return body
+	}
+	breaks := map[int]bool{}
+	for pos := 0; len(text)-pos > limit; {
+		n := limit
+		for j := limit; j > limit/2; j-- {
+			if strings.ContainsRune(" ，。？！、,.;:!?", text[pos+j-1]) {
+				n = j
+				break
+			}
+		}
+		pos += n
+		breaks[pos] = true
+	}
+	var b strings.Builder
+	pos := 0
+	for _, s := range spans {
+		if breaks[pos] && !strings.HasPrefix(s, "</") {
+			b.WriteByte('\n')
+			delete(breaks, pos)
+		}
+		b.WriteString(s)
+		if utf8.RuneCountInString(s) == 1 {
+			pos++
+		}
+	}
+	return b.String()
 }

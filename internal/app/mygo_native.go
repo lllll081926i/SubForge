@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/subforge/subforge/internal/ass"
-	"github.com/subforge/subforge/internal/media"
 )
 
 // AttachUIContext binds MyGo's live ui.Context so Store notifications can safely trigger
@@ -36,6 +35,11 @@ func (s *Store) DetachUIContext() {
 func (s *Store) DispatchUI(fn func()) {
 	if fn == nil {
 		return
+	}
+	select {
+	case <-s.closing:
+		return
+	default:
 	}
 	s.mu.Lock()
 	ctx := s.uiCtx
@@ -101,6 +105,7 @@ func (s *Store) ShowNativeToast(title, desc, kind string, undoAction bool) {
 // InvalidateVideoFrameCache forces the next RefreshVideoFrame to re-decode YUV (e.g. after HDR toggle or new video).
 func (s *Store) InvalidateVideoFrameCache() {
 	s.lastVideoFrame = -1
+	s.lastYUV = nil
 }
 
 // ReorderTableRows moves dragged subtitle table rows to destination index inside an undoable transaction.
@@ -182,13 +187,11 @@ func (s *Store) HandleDroppedFiles(files []string) {
 			s.ActiveTab.Set(2)
 			if err := s.InspectExternalSUP(f); err == nil {
 				s.ShowNativeToast("外部 SUP 逆向体检完成", filepath.Base(f), "", false)
+			} else {
+				s.Notify("SUP 检查失败 · " + err.Error())
 			}
 		case ".mp4", ".mkv", ".mov", ".m2ts", ".ts", ".webm", ".avi":
-			if err := s.OpenVideoFile(f, media.HWAccelAuto); err == nil {
-				s.InvalidateVideoFrameCache()
-				s.RefreshVideoFrame()
-				s.ShowNativeToast("已载入视频片源", filepath.Base(f), "", false)
-			}
+			s.loadVideo(f)
 		default:
 			s.Notify("暂不支持拖放文件类型: " + ext)
 		}

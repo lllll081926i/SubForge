@@ -4,6 +4,8 @@ package app
 import (
 	"errors"
 	"fmt"
+	"github.com/subforge/subforge/internal/ass"
+	"github.com/subforge/subforge/internal/fx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,9 +47,7 @@ func (s *Store) BrowseOpenVideo() {
 		}
 		return
 	}
-	if err := s.OpenVideoFile(path, media.HWAccelAuto); err != nil {
-		s.Notify("加载视频失败: " + err.Error())
-	}
+	s.loadVideo(path)
 }
 
 // BrowseOpenSubtitle opens a native OS file picker and loads the selected ASS/SRT/VTT/LRC/SUP file.
@@ -118,12 +118,72 @@ func (s *Store) BrowseExportSUP(alsoWriteScenarist bool) {
 		if errors.Is(err, ErrDialogCancelled) {
 			return
 		}
-		// Headless / fallback path when no desktop picker is available
-		path = defaultName
+		s.Notify("无法选择导出路径：" + err.Error())
+		return
 	}
-	if _, err := s.ExportSingleSUPFile(path, alsoWriteScenarist); err != nil {
-		s.Notify("导出 .sup 失败: " + err.Error())
+	if !strings.HasSuffix(strings.ToLower(path), ".sup") {
+		path += ".sup"
 	}
+	s.StartMastering(path, alsoWriteScenarist, true)
+}
+
+// 在界面线程冻结字幕和参数。编码器拥有独立渲染器，避免阻塞播放与编辑。
+func (s *Store) StartMastering(path string, bundle, autoFix bool) {
+	if s.ExportBusy.Peek() {
+		s.Notify("已有导出任务运行中")
+		return
+	}
+	s.FlushActiveEdit()
+	original := s.Doc
+	snap := original.Clone()
+	mode := s.Renderer.FilterMode()
+	opt := s.CurrentPGOptions(autoFix)
+	s.ExportBusy.Set(true)
+	s.ExportProgress.Set(0)
+	s.ExportProgressText.Set("正在编码并校验母版…")
+	s.SUPReport.Set(nil)
+	s.SUPDisplaySets = nil
+	go func() {
+		r := media.NewASSRenderer(opt.CanvasWidth, opt.CanvasHeight)
+		defer r.Close()
+		r.SetFilterMode(mode)
+		sets, rep, err := pgs.EncodeDocument(snap, r, pgs.FastGoQuantizer{}, opt)
+		if err == nil && path != "" {
+			err = writeMaster(path, bundle, sets, rep, opt)
+		}
+		s.DispatchUI(func() {
+			s.ExportBusy.Set(false)
+			s.ExportProgressText.Set("")
+			current := original == s.Doc && snap.Version == original.Version && mode == s.Renderer.FilterMode() && opt == s.CurrentPGOptions(autoFix)
+			if current && rep != nil {
+				s.setMasteringReport(sets, rep, opt)
+			}
+			if err != nil {
+				s.Notify("母版任务失败：" + err.Error())
+				return
+			}
+			if path != "" {
+				msg := "已导出母版 · " + path
+				for _, issue := range rep.Issues {
+					if issue.Code == "FONT_GLYPH" {
+						msg = "已导出，请复核缺字 · " + issue.Message
+						break
+					}
+				}
+				s.Notify(msg)
+				return
+			}
+			if !current || rep == nil {
+				s.Notify("校验结果已失效，请重新校验")
+				return
+			}
+			if !rep.Passed {
+				s.Notify(fmt.Sprintf("校验未通过 · %d 项问题", len(rep.Issues)))
+				return
+			}
+			s.Notify(fmt.Sprintf("校验通过 · 峰值 %d kbps", rep.PeakBitrateKbps))
+		})
+	}()
 }
 
 // ExportSingleSUPFile encodes the current ASS document directly into a Blu-ray PGS .sup file
@@ -151,49 +211,92 @@ func (s *Store) ExportSingleSUPFile(supPath string, alsoWriteScenarist bool) (*p
 	if err != nil {
 		return nil, err
 	}
-	s.SUPDisplaySets = sets
-	s.SUPReport.Set(rep)
-	s.SUPAutoFixed.Set(rep.Passed)
+	s.setMasteringReport(sets, rep, opt)
 
+	if err := writeMaster(supPath, alsoWriteScenarist, sets, rep, opt); err != nil {
+		return rep, err
+	}
+	s.Notify("已导出字幕 · " + supPath)
+	return rep, nil
+}
+func writeMaster(supPath string, alsoWriteScenarist bool, sets []pgs.DisplaySet, rep *pgs.VerifyReport, opt pgs.EncodeOptions) error {
+	if err := os.MkdirAll(filepath.Dir(supPath), 0755); err != nil {
+		return err
+	}
+	if !rep.Passed {
+		return fmt.Errorf("母版校验未通过，发现 %d 项问题", len(rep.Issues))
+	}
 	supF, err := os.Create(supPath)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	writeErr := pgs.WriteSUP(supF, sets)
 	closeErr := supF.Close()
 	if writeErr != nil {
-		return rep, writeErr
+		return writeErr
 	}
 	if closeErr != nil {
-		return rep, closeErr
+		return closeErr
 	}
 
-	extra := ""
 	if alsoWriteScenarist {
 		stem := strings.TrimSuffix(supPath, filepath.Ext(supPath))
 		pesF, err := os.Create(stem + ".pes")
 		if err != nil {
-			return rep, err
+			return err
 		}
 		muiF, err := os.Create(stem + ".mui")
 		if err != nil {
 			_ = pesF.Close()
-			return rep, err
+			return err
 		}
 		err = pgs.WritePESAndMUI(pesF, muiF, sets, opt)
-		_ = pesF.Close()
-		_ = muiF.Close()
+		err = errors.Join(err, pesF.Close(), muiF.Close())
 		if err != nil {
-			return rep, err
+			return err
 		}
-		extra = " + .pes/.mui"
 	}
+	return nil
+}
 
-	status := "PASS"
-	if !rep.Passed {
-		status = fmt.Sprintf("%d 项提示", len(rep.Issues))
+func (s *Store) chooseReferenceAudio() {
+	dst := s.realAudio()
+	if dst == nil {
+		s.Notify("请先打开目标视频及音轨")
+		return
 	}
-	s.Notify(fmt.Sprintf("✓ 已导出 Blu-ray SUP 字幕%s → %s (%d DisplaySets · 峰值 %d kbps · 大金 %s)",
-		extra, supPath, rep.DisplaySetCount, rep.PeakBitrateKbps, status))
-	return rep, nil
+	path, err := OpenFileDialog("选择字幕原片的音频或视频", append([]FileFilter{{Name: "音频", Pattern: "*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg"}}, VideoFileFilters...))
+	if err != nil {
+		if !errors.Is(err, ErrDialogCancelled) {
+			s.Notify(err.Error())
+		}
+		return
+	}
+	s.FlushActiveEdit()
+	doc, version := s.Doc, s.Doc.Version
+	s.Notify("正在计算原片到当前视频的时间偏移")
+	go func() {
+		src, err := media.ExtractPCM16kMono(path)
+		shift, confidence := fx.ComputeAudioShiftMS(src, dst.Samples, dst.SampleRate, 2)
+		s.DispatchUI(func() {
+			if s.Doc != doc || doc.Version != version || dst != s.Audio {
+				s.Notify("工程已改变，未应用偏移")
+				return
+			}
+			if err != nil {
+				s.Notify(err.Error())
+				return
+			}
+			if confidence < 0.3 {
+				s.Notify("音轨相似度不足，未应用偏移")
+				return
+			}
+			if shift != 0 {
+				_ = s.History.Commit(doc, "音轨对轴", func(d *ass.Document) error { fx.ShiftDocument(d, shift); return nil })
+				s.RefreshDerived()
+				s.RefreshVideoFrame()
+			}
+			s.Notify(fmt.Sprintf("对轴偏移 %+d ms · 相似度 %.0f%%", shift, confidence*100))
+		})
+	}()
 }

@@ -61,15 +61,9 @@ func TestMCPStdioAndEndToEndAIAgentWorkflow(t *testing.T) {
 		"karaoke":            true,
 		"commit_to_doc":      true,
 	})
-	asrRes, err := srv.CallTool(context.Background(), "subforge_run_local_asr", asrArgs)
-	if err != nil {
-		t.Fatalf("subforge_run_local_asr failed: %v", err)
+	if _, err := srv.CallTool(context.Background(), "subforge_run_local_asr", asrArgs); err == nil {
+		t.Fatal("没有加载音轨时不应生成转写")
 	}
-	asrMap := asrRes.(map[string]any)
-	if asrMap["committed_events"].(int) == 0 {
-		t.Fatalf("expected Qwen3-ASR tool to commit events")
-	}
-
 	outDir := filepath.Join(t.TempDir(), "ai_exports")
 	expArgs, _ := json.Marshal(map[string]any{
 		"out_dir":   outDir,

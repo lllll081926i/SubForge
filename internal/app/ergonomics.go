@@ -77,11 +77,15 @@ func (s *Store) PreviewActiveTextLive(newText string) {
 	if ev == nil || ev.RawText == newText {
 		return
 	}
-	if s.editOrigID != id {
+	if !s.editLiveDirty || s.editOrigID != id {
 		s.editOrigID = id
 		s.editOrigText = ev.RawText
 	}
 	ev.RawText = newText
+	s.Doc.BumpVersion()
+	s.publishPlaybackDoc()
+	s.SUPReport.Set(nil)
+	s.SUPDisplaySets = nil
 	s.editLiveDirty = true
 	cps := fx.ComputeLineCPS(ev)
 	s.ActiveLineCPS.Set(cps)

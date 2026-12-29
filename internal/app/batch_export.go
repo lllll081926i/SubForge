@@ -11,7 +11,7 @@ import (
 	"github.com/subforge/subforge/internal/pgs"
 )
 
-// Type aliases so app callers share the exact same BatchExport types with CLI and MCP.
+// 界面与 MCP 共用导出选项和结果。
 type (
 	BatchExportOptions = pgs.BatchExportOptions
 	BatchExportItem    = pgs.BatchExportItem
@@ -23,6 +23,7 @@ type (
 func RunBatchExport(srcDoc *ass.Document, opts BatchExportOptions) (*BatchExportReport, error) {
 	factory := func(w, h int) (pgs.FrameRenderer, func()) {
 		r := media.NewASSRenderer(w, h)
+		r.SetFilterMode(opts.FilterMode)
 		return r, func() { _ = r.Close() }
 	}
 	return pgs.RunBatchExport(srcDoc, factory, opts)
@@ -59,6 +60,7 @@ func (s *Store) RunBatchExportFromModal() (*BatchExportReport, error) {
 	}
 
 	rep, err := RunBatchExport(s.Doc, BatchExportOptions{
+		FilterMode:         s.Renderer.FilterMode(),
 		OutDir:             outDir,
 		BaseName:           base,
 		ExportASS:          s.BatchFmtASS.Peek(),
