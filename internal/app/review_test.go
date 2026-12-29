@@ -118,9 +118,52 @@ func TestPortableChangeVideo(t *testing.T) {
 		if err := s.OpenVideoFile(path, media.HWAccelCPU); err != nil {
 			t.Fatal(err)
 		}
-		if (s.realAudio() != nil) != sound || s.demoAudio != nil || len(s.ASRSegments.Peek()) != 0 {
+		if s.HasAudio.Peek() != sound || (s.realAudio() != nil) != sound || s.demoAudio != nil || len(s.ASRSegments.Peek()) != 0 {
 			t.Fatal("切换后音轨或转写状态错误", base)
 		}
 		s.ASRSegments.Set([]asr.TranscriptSegment{{Text: "旧音轨"}})
+	}
+}
+
+func TestEditingActions(t *testing.T) {
+	s := NewStoreWithDataDir(t.TempDir())
+	defer s.Close()
+	s.NewBlankProject()
+	s.UpdateActiveText("{\\fs40\\bord2}字幕")
+	s.FlushActiveEdit()
+	before := s.Doc.Events[0].RawText
+	s.TSPosX.Set(128)
+	s.TSPosY.Set(216)
+	s.CommitPosition()
+	if got := s.Doc.Events[0].RawText; got != "{\\fs40\\bord2\\pos(128,216)}字幕" {
+		t.Fatal(got)
+	}
+	s.Undo()
+	if s.Doc.Events[0].RawText != before {
+		t.Fatal("撤销位置改变了样式")
+	}
+	version := s.Doc.Version
+	s.FindQuery.Set("找不到这句")
+	s.RunFindReplace()
+	s.ApplyNativeFX("fonts")
+	if s.Doc.Version != version || !s.History.CanRedo() {
+		t.Fatal("只读操作不应新增历史或破坏重做")
+	}
+	s.ShiftAmount.Set("0")
+	if s.RunShiftTimes() != 0 || s.Doc.Version != version {
+		t.Fatal("无偏移时写入了历史")
+	}
+	s.ShiftUnit.Set(1)
+	s.ShiftAmount.Set("1")
+	s.ShiftBackward.Set(true)
+	start := s.Doc.Events[0].StartMS
+	if s.RunShiftTimes() != 1 || s.Doc.Events[0].StartMS >= start {
+		t.Fatal("按帧提前未生效")
+	}
+	for k, want := range map[string][2]int64{"Q": {500, 1000}, "W": {1000, 1500}, "E": {3500, 4000}, "R": {4000, 4500}} {
+		a, b := auditionRange(k, 1000, 4000)
+		if [2]int64{a, b} != want {
+			t.Fatal(k, a, b)
+		}
 	}
 }

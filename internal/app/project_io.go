@@ -2,14 +2,13 @@
 package app
 
 import (
-	"time"
-
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/subforge/subforge/internal/ass"
 )
@@ -106,8 +105,7 @@ func (s *Store) writeProjectToPath(path string) (string, error) {
 	s.ProjectTitle.Set(filepath.Base(path))
 	s.IsDirty.Set(false)
 	s.RecordRecentProject(path)
-	s.Notify("✓ 已保存工程 → " + path)
-	s.ShowNativeToast("已保存工程", filepath.Base(path), "", false)
+	s.Notify("已保存 · " + path)
 	return path, nil
 }
 
@@ -121,13 +119,13 @@ func (s *Store) NewBlankProject() {
 	doc.Events = []*ass.Event{
 		{ID: ass.NewEventID(), Layer: 0, StartMS: 1000, EndMS: 4000, Style: "Default", Actor: "", RawText: ""},
 	}
-	s.installDocument(doc, "Untitled.ass", "", false)
+	s.installDocument(doc, "未命名.ass", "", false)
 	s.SelectedID.Set(doc.Events[0].ID)
 	s.SelectedSet.Replace(doc.Events[0].ID)
 	s.EditText.Set(doc.Events[0].RawText)
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify("✓ 已新建空白 1080p 双语工程")
+	s.Notify("已新建字幕")
 }
 
 // StartBatchExportAsync launches multi-format/multi-resolution/multi-style export asynchronously
@@ -194,7 +192,7 @@ func (s *Store) StartBatchExportAsync() {
 
 	s.ExportBusy.Set(true)
 	s.ExportProgress.Set(0.05)
-	s.ExportProgressText.Set("正在初始化多规格导出管线…")
+	s.ExportProgressText.Set("正在准备导出…")
 
 	go func() {
 		rep, err := RunBatchExport(snap, opts)
@@ -203,11 +201,12 @@ func (s *Store) StartBatchExportAsync() {
 			if err != nil {
 				s.ExportProgress.Set(0)
 				s.ExportProgressText.Set("")
-				s.Notify("一键多格式导出失败: " + err.Error())
+				s.BatchLastSummary.Set("无法导出 · " + err.Error())
+				s.Notify(s.BatchLastSummary.Peek())
 				return
 			}
 			s.ExportProgress.Set(1.0)
-			summary := fmt.Sprintf("✓ 已生成 %d 个文件至 %s（SRT 恒定 16:9）", rep.TotalFiles, rep.OutDir)
+			summary := fmt.Sprintf("已导出 %d 个文件到 %s", rep.TotalFiles, rep.OutDir)
 			for _, note := range rep.Notes {
 				if strings.Contains(note, "超过两行") || strings.Contains(note, "缺少") {
 					summary += " · " + note
@@ -217,7 +216,7 @@ func (s *Store) StartBatchExportAsync() {
 			s.ExportProgressText.Set(summary)
 			s.BatchLastSummary.Set(summary)
 			s.Notify(summary)
-			s.ShowNativeToast("批量多格式导出完成", summary, "", false)
+			s.ShowNativeToast("导出完成", summary, "", false)
 		})
 	}()
 }
@@ -232,6 +231,18 @@ func (s *Store) installDocument(doc *ass.Document, title, path string, dirty boo
 	s.ASRProgress.Set(0)
 	s.ASRStage.Set("就绪")
 	s.Doc = doc
+	w, h := doc.PlayRes()
+	s.TSPosX.Set(float64(w) / 2)
+	s.TSPosY.Set(float64(h) / 2)
+	s.TSOrgX.Set(float64(w) / 2)
+	s.TSOrgY.Set(float64(h) / 2)
+	s.ActiveHandle = -1
+	s.VectorClipPoints = nil
+	s.QuadCorners = [4][2]float64{{0.35 * float64(w), 0.38 * float64(h)}, {0.65 * float64(w), 0.36 * float64(h)}, {0.64 * float64(w), 0.58 * float64(h)}, {0.34 * float64(w), 0.60 * float64(h)}}
+	s.ClipRect = [4]float64{float64(w) / 6, float64(h) / 5, float64(w) * 5 / 6, float64(h) * 4 / 5}
+	s.IOExportPath.Set("")
+	s.IOImportPath.Set(path)
+	s.BatchLastSummary.Set("选择要保存的字幕版本")
 	s.History = ass.NewHistory(120)
 	s.Folds = nil
 	s.editLiveDirty = false
@@ -290,7 +301,7 @@ func (s *Store) StartAutosave() {
 func (s *Store) RecoverSnapshot() {
 	doc, _, err := s.Autosave.RecoverLatest()
 	if err != nil {
-		s.Notify("没有可用的恢复快照")
+		s.Notify("还没有自动保存的字幕")
 		return
 	}
 	if !s.CanReplace() {
@@ -300,5 +311,5 @@ func (s *Store) RecoverSnapshot() {
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify("已恢复最近的快照，请另存工程")
+	s.Notify("已恢复上次自动保存，请另存为新文件")
 }

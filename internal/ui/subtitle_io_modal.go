@@ -17,12 +17,18 @@ func importConvertDialog(store *app.Store) {
 	mui.Dialog(store.IOModalOpen, func(panel mui.Element) {
 		panel.Style(StyleDialogSheet, s.Width(710))
 
+		mui.Watch(store.IOActiveMode.Get, func(mode, _ int) {
+			if mode == 0 {
+				store.RefreshConvertPreview()
+			}
+		})
 		mui.Watch(store.IOTargetFmt.Get, func(_, _ int) { store.RefreshConvertPreview() })
+		mui.Watch(store.IOUTF8BOM.Get, func(_, _ bool) { store.RefreshConvertPreview() })
 		mui.Watch(store.IOKeepHTML.Get, func(_, _ bool) { store.RefreshConvertPreview() })
 		mui.Watch(store.IOMergeBiling.Get, func(_, _ bool) { store.RefreshConvertPreview() })
 
-		DialogHeader("字幕导入 / 格式互转与一键多规格导出", func() {
-			mui.Segmented(store.IOActiveMode, "导入与单文件互转", "一键多格式批量导出").Label("导入导出模式")
+		DialogHeader("导入和导出", func() {
+			mui.Segmented(store.IOActiveMode, "单个文件", "批量导出").Label("导入导出模式")
 			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.IOModalOpen.Set(false) })
 		})
 
@@ -39,28 +45,31 @@ func importConvertDialog(store *app.Store) {
 func singleImportConvertBody(store *app.Store) {
 	// Section 1: Import from File or Pasted Text (auto-detects UTF-8/UTF-16 BOM & format)
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(14), s.Gap(10)).Children(func() {
-		mui.Text("导入字幕（自动识别 ASS / SSA / SRT / WebVTT / LRC 及 UTF-8 / UTF-16 编码）").Style(StyleSectionLabel)
+		mui.Text("打开字幕文件或粘贴字幕内容").Style(StyleSectionLabel)
 		mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			mui.TextInput(store.IOImportPath).Style(StyleMonoInput, s.Grow(1))
-			mui.Button("浏览…").Tooltip("打开系统文件选择框").Style(StyleFlatBtn).OnClick(func() {
-				store.BrowseOpenSubtitle()
-				store.IOModalOpen.Set(false)
+			mui.TextInput(store.IOImportPath).Placeholder("字幕文件路径").Style(StyleMonoInput, s.Grow(1))
+			mui.Button("浏览…").Tooltip("选择字幕文件").Style(StyleFlatBtn).OnClick(func() {
+				store.BrowseSubtitleForImport()
 			})
-			mui.Button("打开导入").Style(StyleGhostBtn).OnClick(func() {
+			mui.Button("打开文件").Style(StyleGhostBtn).OnClick(func() {
+				if store.IOImportPath.Peek() == "" {
+					store.BrowseSubtitleForImport()
+					return
+				}
 				if _, _, err := store.ImportSubtitleFromFile(store.IOImportPath.Peek()); err == nil {
 					store.IOModalOpen.Set(false)
 				}
 			})
 		})
 		mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Stretch)).Children(func() {
-			mui.TextArea(store.IOPasteText).Style(
+			mui.TextArea(store.IOPasteText).Placeholder("在这里粘贴带时间的字幕").Style(
 				StyleMonoInput,
 				s.Grow(1),
 				s.Height(60),
 				s.Padding(8),
 				s.FontSize(11),
 			)
-			mui.Button("粘贴导入").Style(StyleGhostBtn).OnClick(func() {
+			mui.Button("导入文本").Style(StyleGhostBtn).OnClick(func() {
 				if _, _, err := store.ImportSubtitleFromText(store.IOPasteText.Peek()); err == nil {
 					store.IOPasteText.Set("")
 					store.IOModalOpen.Set(false)
@@ -73,14 +82,19 @@ func singleImportConvertBody(store *app.Store) {
 	// Section 2: Export & Bidirectional Conversion (Current Project -> Target Format)
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(14), s.Gap(10)).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			mui.Text("单文件格式互转（SRT 始终按标准 16:9 比例安全折行输出）").Style(StyleSectionLabel)
-			mui.Segmented(store.IOTargetFmt, "ASS", "SRT (16:9)", "WebVTT", "LRC", "TXT").Label("目标格式")
+			mui.Text("导出当前字幕").Style(StyleSectionLabel)
+			mui.Segmented(store.IOTargetFmt, "ASS", "SRT", "WebVTT", "LRC", "TXT").Label("目标格式")
 		})
 
-		mui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
-			mui.Checkbox(store.IOKeepHTML, "保留基础样式 (<i>/<b>/<u>)")
-			mui.Checkbox(store.IOMergeBiling, "合并同时段双语行")
-			mui.Checkbox(store.IOUTF8BOM, "UTF-8 BOM (兼容剪映/PR)")
+		mui.Dynamic(func() {
+			if f := store.IOTargetFmt.Get(); f != 1 && f != 2 {
+				return
+			}
+			mui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+				mui.Checkbox(store.IOKeepHTML, "保留粗体、斜体和下划线")
+				mui.Checkbox(store.IOMergeBiling, "合并同时段双语行")
+				mui.Checkbox(store.IOUTF8BOM, "写入 UTF-8 BOM")
+			})
 		})
 
 		// Live Conversion Preview
@@ -98,7 +112,7 @@ func singleImportConvertBody(store *app.Store) {
 		})
 
 		mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			mui.Text("输出路径").Style(StyleMuted)
+			mui.Text("保存到").Style(StyleMuted)
 			mui.TextInput(store.IOExportPath).Style(StyleMonoInput, s.Grow(1))
 			mui.Button("浏览…").Tooltip("选择保存位置").Style(StyleFlatBtn).OnClick(func() { store.BrowseSaveExportSubtitle() })
 		})
@@ -106,17 +120,17 @@ func singleImportConvertBody(store *app.Store) {
 
 	DialogFooter(s.SpaceBetween, func() {
 		mui.Row().Style(s.Gap(6)).Children(func() {
-			mui.Button("直接导出 .sup…").Tooltip("将当前字幕渲染并导出为 Blu-ray PGS .sup 文件").Style(StyleGhostBtn).OnClick(func() {
+			mui.Button("导出蓝光字幕…").Tooltip("保存为 SUP 图形字幕").Style(StyleGhostBtn).OnClick(func() {
 				store.IOModalOpen.Set(false)
 				store.BrowseExportSUP(false)
 			})
-			mui.Button("多规格批量导出 →").Tooltip("一次生成 720p / 1080p / 4K · ASS / SUP / 16:9 SRT").Style(StyleFlatBtn).OnClick(func() {
+			mui.Button("批量导出").Tooltip("同时导出多种格式和分辨率").Style(StyleFlatBtn).OnClick(func() {
 				store.IOActiveMode.Set(1)
 			})
 		})
 		mui.Row().Style(s.Gap(8)).Children(func() {
 			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() { store.IOModalOpen.Set(false) })
-			mui.Button("导出转换文件").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("导出文件").Style(StyleAccentBtn).OnClick(func() {
 				if _, err := store.ExportCurrentSubtitleFromModal(); err == nil {
 					store.IOModalOpen.Set(false)
 				}
@@ -129,24 +143,24 @@ func batchExportSheetBody(store *app.Store) {
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(14), s.Gap(10)).Children(func() {
 		// Formats (clean 2x2 aligned grid)
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			mui.Text("1. 导出格式").Style(StyleSectionLabel)
-			Pill("SRT 始终按标准 16:9 比例制作（不随分辨率重复）", ColAccent)
+			mui.Text("文件格式").Style(StyleSectionLabel)
+			Pill("SRT 和 WebVTT 不区分分辨率", ColAccent)
 		})
 		mui.Row().Style(s.Width(s.Fill), s.Gap(24)).Children(func() {
 			mui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-				mui.Checkbox(store.BatchFmtASS, "ASS 矢量特效字幕")
-				mui.Checkbox(store.BatchFmtSUP, "Blu-ray .sup 图形字幕 (大金过水)")
+				mui.Checkbox(store.BatchFmtASS, "ASS 样式字幕")
+				mui.Checkbox(store.BatchFmtSUP, "SUP 蓝光字幕")
 			})
 			mui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-				mui.Checkbox(store.BatchFmtSRT, "SRT 通用字幕 (恒定 16:9)")
-				mui.Checkbox(store.BatchFmtVTT, "WebVTT 网页字幕 (16:9)")
+				mui.Checkbox(store.BatchFmtSRT, "SRT 通用字幕")
+				mui.Checkbox(store.BatchFmtVTT, "WebVTT 网页字幕")
 			})
 		})
 	})
 	HairlineH()
 
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(12), s.Gap(10)).Children(func() {
-		mui.Text("2. 目标分辨率（自动等比缩放 ASS 字号/坐标 & 渲染对应画幅 .sup）").Style(StyleSectionLabel)
+		mui.Text("分辨率").Style(StyleSectionLabel)
 		mui.Row().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 			mui.Checkbox(store.BatchRes720p, "720p HD (1280×720)")
 			mui.Checkbox(store.BatchRes1080p, "1080p FHD (1920×1080)")
@@ -156,29 +170,34 @@ func batchExportSheetBody(store *app.Store) {
 	HairlineH()
 
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(12), s.Gap(10)).Children(func() {
-		mui.Text("3. 样式模板、动态范围与简繁版本").Style(StyleSectionLabel)
+		mui.Text("字幕版本").Style(StyleSectionLabel)
 		mui.Row().Style(s.Width(s.Fill), s.Gap(24)).Children(func() {
 			mui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-				mui.Checkbox(store.BatchStyleCurrent, "当前工程样式")
-				mui.Checkbox(store.BatchStyleZHEn, "上中下英 (中白+英亮土黄)")
+				mui.Checkbox(store.BatchStyleCurrent, "当前样式")
+				mui.Checkbox(store.BatchStyleZHEn, "中文在上，英语在下")
 			})
 			mui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
-				mui.Checkbox(store.BatchStyleZHJa, "上中下日 (中白+日亮土黄)")
-				mui.Checkbox(store.BatchStyleZHOnly, "纯中文单语精简版")
+				mui.Checkbox(store.BatchStyleZHJa, "中文在上，日语在下")
+				mui.Checkbox(store.BatchStyleZHOnly, "仅中文")
 			})
 		})
 		mui.Row().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
-			mui.Checkbox(store.BatchRangeSDR, "SDR BT.709 (100%)")
-			mui.Checkbox(store.BatchRangeHDR, "HDR10 BT.2020 (203nit 压暗)")
-			mui.Checkbox(store.BatchIncludeTC, "同步导出繁体 (_TC)")
+			mui.Checkbox(store.BatchRangeSDR, "SDR")
+			mui.Checkbox(store.BatchRangeHDR, "HDR10")
+			mui.Checkbox(store.BatchIncludeTC, "另存一份繁体版")
 		})
 	})
 	HairlineH()
 
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(12), s.Gap(8)).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			mui.Text("输出目录").Style(StyleMuted)
+			mui.Text("保存到").Style(StyleMuted)
 			mui.TextInput(store.BatchOutDir).Style(StyleMonoInput, s.Grow(1))
+			mui.Button("选择文件夹…").Style(StyleGhostBtn).OnClick(func() {
+				if store.ChooseExportFolder != nil {
+					store.ChooseExportFolder()
+				}
+			})
 		})
 		mui.Dynamic(func() {
 			if store.ExportBusy.Get() {
@@ -195,14 +214,24 @@ func batchExportSheetBody(store *app.Store) {
 	})
 
 	DialogFooter(s.SpaceBetween, func() {
-		mui.Button("← 返回单文件导入/互转").Style(StyleFlatBtn).OnClick(func() { store.IOActiveMode.Set(0) })
+		mui.Button("返回单个文件").Style(StyleFlatBtn).OnClick(func() { store.IOActiveMode.Set(0) })
 		mui.Row().Style(s.Gap(8)).Children(func() {
-			mui.Button("取消").Style(StyleGhostBtn).OnClick(func() { store.IOModalOpen.Set(false) })
 			mui.Dynamic(func() {
 				if store.ExportBusy.Get() {
-					mui.Button("正在后台导出…").Style(StyleGhostBtn)
+					mui.Button("在后台继续").Style(StyleGhostBtn).OnClick(func() { store.IOModalOpen.Set(false) })
+					return
+				}
+				mui.Button("关闭").Style(StyleGhostBtn).OnClick(func() { store.IOModalOpen.Set(false) })
+			})
+			mui.Dynamic(func() {
+				if store.ExportBusy.Get() {
+					mui.Text("正在导出…").Style(StyleMuted)
 				} else {
-					mui.Button("一键导出全部规格").Style(StyleAccentBtn).OnClick(func() {
+					if estimateBatchFileCount(store) == 0 {
+						mui.Text("选择一种文件格式").Style(StyleMuted)
+						return
+					}
+					mui.Button("开始导出").Style(StyleAccentBtn).OnClick(func() {
 						store.StartBatchExportAsync()
 					})
 				}

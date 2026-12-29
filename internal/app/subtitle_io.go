@@ -49,6 +49,7 @@ func (s *Store) OpenImportConvertModal() {
 
 // OpenBatchExportModal opens the unified Subtitle IO dialog directly on the Batch Multi-Format/Res/Style tab.
 func (s *Store) OpenBatchExportModal() {
+	s.RefreshConvertPreview()
 	s.IOActiveMode.Set(1)
 	s.IOModalOpen.Set(true)
 }
@@ -59,7 +60,8 @@ func (s *Store) RefreshConvertPreview() {
 	target := s.targetFormatFromIndex(s.IOTargetFmt.Peek())
 	curPath := strings.TrimSpace(s.IOExportPath.Peek())
 	if curPath == "" {
-		curPath = "exports/subtitle." + string(target)
+		name := filepath.Base(s.ProjectTitle.Peek())
+		curPath = filepath.Join("exports", strings.TrimSuffix(name, filepath.Ext(name))+"."+string(target))
 	} else {
 		ext := filepath.Ext(curPath)
 		base := strings.TrimSuffix(curPath, ext)
@@ -129,7 +131,7 @@ func (s *Store) ImportSubtitleFromText(raw string) (ass.SubtitleFormat, int, err
 		s.Notify("解析失败: " + err.Error())
 		return "", 0, err
 	}
-	return s.replaceDocumentWithImported("imported."+string(fmtKind), "", fmtKind, parsed)
+	return s.replaceDocumentWithImported("粘贴的字幕."+string(fmtKind), "", fmtKind, parsed)
 }
 
 func (s *Store) replaceDocumentWithImported(name, path string, fmtKind ass.SubtitleFormat, parsed *ass.Document) (ass.SubtitleFormat, int, error) {

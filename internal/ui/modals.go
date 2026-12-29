@@ -17,8 +17,8 @@ func styleManagerDialog(store *app.Store) {
 	mui.Dialog(store.StyleModalOpen, func(panel mui.Element) {
 		panel.Style(StyleDialogSheet, s.Width(620))
 
-		DialogHeader("ASS 样式管理器 · Style Manager", func() {
-			Pill("事务可撤销", ColAccent)
+		DialogHeader("管理样式", func() {
+			Pill("Ctrl+Z 撤销", ColAccent)
 			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
 				store.StyleModalOpen.Set(false)
 			})
@@ -27,17 +27,17 @@ func styleManagerDialog(store *app.Store) {
 		// Existing styles quick switcher + fansub presets
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {
 			mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				mui.Text("快速套用字幕组双语预设").Style(StyleSectionLabel)
+				mui.Text("双语样式").Style(StyleSectionLabel)
 				mui.Row().Style(s.Gap(4)).Children(func() {
 					mui.Button("上中下英").Style(StyleFlatBtn).OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetZHTopENBot) })
 					mui.Button("上中下日").Style(StyleFlatBtn).OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetZHTopJABot) })
-					mui.Button("中白微描边").Style(StyleFlatBtn).OnClick(func() {
+					mui.Button("中文白色").Style(StyleFlatBtn).OnClick(func() {
 						store.StylePrimaryColor.Set(ass.ColorZHWhiteASS)
 						store.StyleOutlineColor.Set(ass.ColorSubtleOutline)
 						store.StyleOutline.Set(1.6)
 						store.StyleShadow.Set(0.7)
 					})
-					mui.Button("外语亮土黄").Style(StyleFlatBtn).OnClick(func() {
+					mui.Button("外语金色").Style(StyleFlatBtn).OnClick(func() {
 						store.StylePrimaryColor.Set(ass.ColorForeignOchreASS)
 						store.StyleOutlineColor.Set(ass.ColorSubtleOutline)
 						store.StyleOutline.Set(1.4)
@@ -73,15 +73,15 @@ func styleManagerDialog(store *app.Store) {
 
 		// Typography metrics, Scale, Spacing & Bold/Italic
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {
-			sliderRow("字号 (Fontsize)", store.StyleFontSize, 16, 140, "%.1f px")
-			sliderRow("描边宽度 (Outline)", store.StyleOutline, 0, 12, "%.2f px")
-			sliderRow("阴影深度 (Shadow)", store.StyleShadow, 0, 12, "%.2f px")
+			sliderRow("字号", store.StyleFontSize, 16, 140, "%.1f px")
+			sliderRow("描边", store.StyleOutline, 0, 12, "%.2f px")
+			sliderRow("阴影", store.StyleShadow, 0, 12, "%.2f px")
 			mui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 				mui.Column().Style(s.Grow(1)).Children(func() {
-					sliderRow("横向缩放 ScaleX", store.StyleScaleX, 50, 200, "%.0f%%")
+					sliderRow("横向缩放", store.StyleScaleX, 50, 200, "%.0f%%")
 				})
 				mui.Column().Style(s.Grow(1)).Children(func() {
-					sliderRow("字距 Spacing", store.StyleSpacing, -10, 20, "%.1f")
+					sliderRow("字距", store.StyleSpacing, -10, 20, "%.1f")
 				})
 			})
 			mui.Watch(store.StylePrimaryCol.Get, func(c, _ s.Color) {
@@ -110,10 +110,10 @@ func styleManagerDialog(store *app.Store) {
 			})
 			mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				mui.Text("主色").Style(StyleMuted)
-				mui.ColorWell(store.StylePrimaryCol).Label("主色选择器").Tooltip("点击打开原生拾色器")
+				mui.ColorWell(store.StylePrimaryCol).Label("主色选择器").Tooltip("选择颜色")
 				mui.TextInput(store.StylePrimaryColor).Style(StyleMonoInput, s.Width(104))
 				mui.Text("描边色").Style(StyleMuted)
-				mui.ColorWell(store.StyleOutlineCol).Label("描边色选择器").Tooltip("点击打开原生拾色器")
+				mui.ColorWell(store.StyleOutlineCol).Label("描边色选择器").Tooltip("选择颜色")
 				mui.TextInput(store.StyleOutlineColor).Style(StyleMonoInput, s.Width(104))
 				mui.Checkbox(store.StyleBold, "粗体")
 				mui.Checkbox(store.StyleItalic, "斜体")
@@ -159,7 +159,7 @@ func styleManagerDialog(store *app.Store) {
 		// 1-9 Numpad Alignment Grid (ASS \an1..\an9)
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(6)).Children(func() {
 			mui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-				mui.Text("对齐锚点九宫格 (ASS \\an1–\\an9)").Style(StyleSectionLabel)
+				mui.Text("对齐位置").Style(StyleSectionLabel)
 				mui.Text(func() string {
 					return fmt.Sprintf("当前: \\an%d", store.StyleAlignment.Get())
 				}).Style(StyleMono)
@@ -207,8 +207,8 @@ func scriptPropertiesDialog(store *app.Store) {
 	mui.Dialog(store.ScriptModalOpen, func(panel mui.Element) {
 		panel.Style(StyleDialogSheet, s.Width(600))
 
-		DialogHeader("脚本属性 (PlayRes / LayoutRes / 色彩矩阵) & 两点线性对轴", func() {
-			Pill("Aegisub 3.5 规范", ColAccent)
+		DialogHeader("脚本属性", func() {
+			Pill("ASS", ColAccent)
 			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
 				store.ScriptModalOpen.Set(false)
 			})
@@ -216,8 +216,8 @@ func scriptPropertiesDialog(store *app.Store) {
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 			mui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-				mui.Text("脚本分辨率与 YCbCr 色彩矩阵").Style(StyleSectionLabel)
-				mui.Button("一键同步片源参数").Style(StyleAccentBtn).OnClick(func() {
+				mui.Text("分辨率和色彩").Style(StyleSectionLabel)
+				mui.Button("匹配视频").Style(StyleAccentBtn).OnClick(func() {
 					store.SyncScriptHeadersWithVideo()
 				})
 			})
@@ -235,10 +235,10 @@ func scriptPropertiesDialog(store *app.Store) {
 				mui.Text("YCbCr Matrix").Style(StyleMuted)
 				mui.Select(store.ScriptYCbCrMatrix, []string{"TV.709", "PC.709", "TV.2020", "TV.601", "PC.601", "None"}).Label("色彩矩阵")
 				mui.Row().Style(s.Gap(6)).Children(func() {
-					mui.Button("重采样坐标/字号").Style(StyleWarnBtn).OnClick(func() {
+					mui.Button("同步调整位置和字号").Style(StyleWarnBtn).OnClick(func() {
 						store.RunResampleResolution()
 					})
-					mui.Button("仅保存头").Style(StyleAccentBtn).OnClick(func() {
+					mui.Button("仅保存属性").Style(StyleAccentBtn).OnClick(func() {
 						store.SaveScriptPropertiesFromEditor()
 					})
 				})
@@ -247,7 +247,7 @@ func scriptPropertiesDialog(store *app.Store) {
 		HairlineH()
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-			mui.Text("两点比例线性拉伸对轴 (适配 PAL 25↔23.976fps / 整体漂移字幕)").Style(StyleSectionLabel)
+			mui.Text("按首尾两句校准时间轴").Style(StyleSectionLabel)
 			mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				mui.Text("原首行:").Style(StyleMuted)
 				mui.TextInput(store.RetimeSrcStart).Style(StyleMonoInput, s.Grow(1))
@@ -263,12 +263,12 @@ func scriptPropertiesDialog(store *app.Store) {
 		})
 
 		DialogFooter(s.SpaceBetween, func() {
-			mui.Button("清理 0ms 幽灵行 / AI 碎轴").Style(StyleGhostBtn).OnClick(func() {
+			mui.Button("清理过短的字幕").Style(StyleGhostBtn).OnClick(func() {
 				store.CleanAITimings()
 			})
-			mui.Button("执行两点比例拉伸").Style(StyleAccentBtn).OnClick(func() {
+			mui.Button("校准时间轴").Style(StyleAccentBtn).OnClick(func() {
 				if _, err := store.ApplyLinearStretchFromInputs(); err != nil {
-					store.Notify("线性拉伸失败: " + err.Error())
+					store.Notify("无法校准时间轴 · " + err.Error())
 				}
 			})
 		})
@@ -280,30 +280,30 @@ func findReplaceDialog(store *app.Store) {
 	mui.Dialog(store.FindModalOpen, func(panel mui.Element) {
 		panel.Style(StyleDialogSheet, s.Width(560))
 
-		DialogHeader("正则查找与作用域替换 · Find & Replace", func() {
-			Pill("保护 ASS 标签", ColSuccess)
+		DialogHeader("查找和替换", func() {
+			Pill("Ctrl+H", ColSuccess)
 			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
 				store.FindModalOpen.Set(false)
 			})
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-			mui.Text("查找内容 (支持 Go/RE2 正则表达式)").Style(StyleSectionLabel)
+			mui.Text("查找").Style(StyleSectionLabel)
 			mui.TextInput(store.FindQuery).Style(StyleMonoInput, s.Width(s.Fill))
 
-			mui.Text("替换为 (正则模式支持 $1 / ${name} 捕获组)").Style(StyleSectionLabel)
+			mui.Text("替换为").Style(StyleSectionLabel)
 			mui.TextInput(store.FindReplacement).Style(StyleMonoInput, s.Width(s.Fill))
 
-			mui.Switch(store.FindRegex, "启用正则表达式 (Regex)")
+			mui.Switch(store.FindRegex, "使用正则表达式")
 
 			mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-				mui.Text("替换作用域").Style(StyleMuted)
+				mui.Text("替换范围").Style(StyleMuted)
 				mui.Row().Style(s.Gap(6)).Children(func() {
 					scopes := []struct {
 						id    string
 						label string
 					}{
-						{"text", "仅正文 (保护标签)"},
+						{"text", "仅正文"},
 						{"tags", "仅 ASS 标签"},
 						{"all", "全部内容"},
 					}
@@ -339,8 +339,8 @@ func shortcutsHelpDialog(store *app.Store) {
 	mui.Dialog(store.HelpModalOpen, func(panel mui.Element) {
 		panel.Style(StyleDialogSheet, s.Width(680))
 
-		DialogHeader("快捷键与鼠标手势速查 · 极简顺手工作流", func() {
-			Pill("F1 随时唤出", ColAccent)
+		DialogHeader("快捷键和手势", func() {
+			Pill("F1", ColAccent)
 			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
 				store.HelpModalOpen.Set(false)
 			})
@@ -349,12 +349,12 @@ func shortcutsHelpDialog(store *app.Store) {
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
 			mui.Column().Style(s.Grow(1), s.Padding(16), s.Gap(6)).Children(func() {
 				mui.Text("打轴、播放与视频画面").Style(StyleSectionLabel)
-				mui.Text("Space / 单击画面 播放 / 暂停 (音画同步)\nAlt + ← / →    后退 / 前进 1 帧\nAlt + ↑ / ↓    切换上一行 / 下一行\nCtrl + [ / ]   当前帧中点设为起点 / 终点\nQ / W / E / R  经典 Aegisub 片段试听\n滚轮(画面/波形) 丝滑缩放画面 / 波形时间窗\n波形拖拽       左键拖起止边 / 右键定终点\n多轨时间轴     拖主体平移 / 拖左右边裁剪").Style(StyleMono)
+				mui.Text("空格 / 单击画面   播放或暂停\nAlt+← / →         后退或前进一帧\nAlt+↑ / ↓         上一句或下一句\nCtrl+[ / ]        设置起点或终点\nQ / W             试听起点前后\nE / R             试听终点前后\n滚轮              缩放画面或波形\n拖动字幕边缘      调整显示时间").Style(StyleMono)
 			})
 			HairlineV()
 			mui.Column().Style(s.Grow(1), s.Padding(16), s.Gap(6)).Children(func() {
 				mui.Text("编辑、导出与全局导航").Style(StyleSectionLabel)
-				mui.Text("Ctrl + 1/2/3/4     秒切 4 大工作区\nCtrl + S / Shift+A 保存 / 另存工程\nCtrl + N / Enter   新建行 / 确认下一行\nCtrl + B / D / J   切分 / 复制 / 合并行\nCtrl + L / I       黑边 / 偏移\nCtrl + /           切换注释\nCtrl + Z / Y       撤销 / 重做 (含 Shift+Z)\nCtrl + O           打开字幕\nCtrl + Shift + O   打开视频\nCtrl + Q           退出工作台\nCtrl + Shift + E   一键多格式批量导出\nCtrl + Shift + S   直接导出 .sup 字幕\nCtrl + F / H / K   搜索 / 替换 / 命令面板").Style(StyleMono)
+				mui.Text("Ctrl+1 至 4       切换工作区\nCtrl+S            保存\nCtrl+Shift+A      另存为\nCtrl+N            插入字幕\nCtrl+Enter        确认并继续\nCtrl+B / D / J    切分、复制或合并\nCtrl+I            调整时间\nCtrl+Z / Y        撤销或重做\nCtrl+O            打开字幕\nCtrl+Shift+O      打开视频\nCtrl+Shift+E      批量导出\nCtrl+Shift+S      导出蓝光字幕\nCtrl+F / H / K    查找、替换或搜索命令").Style(StyleMono)
 			})
 		})
 	})

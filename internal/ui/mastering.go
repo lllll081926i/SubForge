@@ -46,16 +46,19 @@ func masteringStudioView(store *app.Store) {
 
 func splitCurtainPreviewCard(store *app.Store) {
 	mui.Column().Style(StylePane).Children(func() {
-		PaneHeader("PGS 对比卷帘", func() {
+		PaneHeader("字幕对比", func() {
 			mui.Text(func() string {
 				sub := store.SubRangeMode.Get()
 				modeLbl := "SDR BT.709 100%"
 				if sub == 1 {
-					modeLbl = fmt.Sprintf("HDR10 BT.2020 %.0f%%", store.SUPHDRScale.Get())
+					modeLbl = fmt.Sprintf("HDR10 %.0f%%", store.SUPHDRScale.Get())
 				} else if sub == 2 {
 					modeLbl = fmt.Sprintf("HLG BT.2020 %.0f%%", store.SUPHDRScale.Get())
 				}
-				return fmt.Sprintf("卷帘 %.0f%% · %s", store.SUPSplitCurtain.Get(), modeLbl)
+				if store.SUPReport.Get() == nil || len(store.SUPDisplaySets) == 0 {
+					return modeLbl
+				}
+				return fmt.Sprintf("%.0f%% · %s", store.SUPSplitCurtain.Get(), modeLbl)
 			}).Style(s.FontSize(12), s.Font("monospace"), s.TextColor(ColTextMuted))
 		})
 
@@ -156,14 +159,14 @@ func splitCurtainPreviewCard(store *app.Store) {
 		).Children(func() {
 			mui.Dynamic(func() {
 				if store.SUPReport.Get() == nil || len(store.SUPDisplaySets) == 0 {
-					mui.Text("ASS 预览 · 校验当前工程后可拖动卷帘对比 PGS").Style(StyleMuted)
+					mui.Text("检查母版后，拖动分隔线对比导出效果").Style(StyleMuted)
 					return
 				}
-				mui.Text("左 · ASS 原稿").Style(StyleMuted)
+				mui.Text("左侧 · 原字幕").Style(StyleMuted)
 				mui.Row().Style(s.Width(220), s.Align(s.Center), s.Gap(8)).Children(func() {
 					mui.Slider(store.SUPSplitCurtain, 5, 95).Style(s.Grow(1))
 				})
-				mui.Text("右 · PGS 解码").Style(StyleMuted)
+				mui.Text("右侧 · 蓝光字幕").Style(StyleMuted)
 			})
 		})
 	})
@@ -171,23 +174,23 @@ func splitCurtainPreviewCard(store *app.Store) {
 
 func scenaristConfigCard(store *app.Store) {
 	mui.Column().Style(StyleInspectorPane).Children(func() {
-		PaneHeader("SDR / HDR 母版", func() {
-			Pill("Scenarist BD/UHD", ColSuccess)
+		PaneHeader("母版设置", func() {
+			mui.Text("蓝光字幕").Style(StyleMuted)
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Background(ColCanvas), s.Overflow(s.Scroll)).Children(func() {
 			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
 				mui.Segmented(
 					store.SUPProfile,
-					"大金直封",
-					"防过水",
-					"蓝光 SUP",
+					"Scenarist",
+					"兼容优先",
+					"蓝光",
 					"4K",
-				).Label("大金合规档位")
+				).Label("输出规格")
 
 				mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-					mui.Text("目标动态范围").Style(StyleMuted)
-					mui.Segmented(store.SubRangeMode, "SDR BT.709", "HDR10 压暗", "HLG").
+					mui.Text("字幕亮度").Style(StyleMuted)
+					mui.Segmented(store.SubRangeMode, "SDR BT.709", "HDR10", "HLG").
 						Label("字幕动态范围").
 						OnChange(func() {
 							switch store.SubRangeMode.Peek() {
@@ -204,14 +207,14 @@ func scenaristConfigCard(store *app.Store) {
 			HairlineH()
 
 			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
-				sliderRow("HDR 亮度压暗系数 (203nit≈72%)", store.SUPHDRScale, 40, 100, "%.0f%%")
-				sliderRow("PGS 码率上限 (Rx 漏桶)", store.SUPMaxBitrate, 4000, 16000, "%.0f kbps")
-				mui.Switch(store.SUPForbidZero, "禁用调色板 0x00 (防编码失败)")
-				mui.Switch(store.SUPPaletteAnim, "淡入淡出自动转为调色板动画")
-				mui.Switch(store.SUPDither, "OkLab 感知量化 + 有界抖动")
+				sliderRow("HDR 字幕亮度", store.SUPHDRScale, 40, 100, "%.0f%%")
+				sliderRow("码率上限", store.SUPMaxBitrate, 4000, 16000, "%.0f kbps")
+				mui.Switch(store.SUPForbidZero, "保留调色板首位")
+				mui.Switch(store.SUPPaletteAnim, "优化淡入淡出")
+				mui.Switch(store.SUPDither, "平滑颜色渐变")
 
 				mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-					mui.Text("PES 首帧时间码偏移").Style(StyleMuted)
+					mui.Text("PES 起始时间码").Style(StyleMuted)
 					mui.TextInput(store.SUPPESOffset).Style(StyleMonoInput, s.Width(116))
 				})
 			})
@@ -219,7 +222,7 @@ func scenaristConfigCard(store *app.Store) {
 
 			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
 				mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					mui.Button("重新校验").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
+					mui.Button("检查母版").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
 						store.StartMastering("", false, false)
 					})
 					mui.Button("优化码率").Style(StyleWarnBtn, s.Grow(1)).OnClick(func() {
@@ -227,13 +230,13 @@ func scenaristConfigCard(store *app.Store) {
 					})
 				})
 				mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					mui.Button("导出 .sup 字幕…").Tooltip("弹出保存对话框直接导出 Blu-ray .sup 图形字幕（内置 TrueType + VSFilterMod 渲染 + 大金过水）").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() {
+					mui.Button("导出 SUP…").Tooltip("检查并导出蓝光字幕").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() {
 						store.BrowseExportSUP(false)
 					})
-					mui.Button("大金母版").Tooltip("导出完整 Scenarist BD/UHD 母版 (.pes + .mui + .sup) 至所选目录").Style(StyleGhostBtn).OnClick(func() {
+					mui.Button("导出母版…").Tooltip("同时生成 SUP、PES 和 MUI 文件").Style(StyleGhostBtn).OnClick(func() {
 						store.BrowseExportSUP(true)
 					})
-					mui.Button("HDR+SDR双版").Tooltip("同时导出 _SDR_BT709.ass 与 _HDR_BT2020.ass").Style(StyleFlatBtn).OnClick(func() {
+					mui.Button("导出双版").Tooltip("分别保存 HDR 和 SDR 字幕").Style(StyleFlatBtn).OnClick(func() {
 						if _, _, err := store.ExportDualHDRSDR("exports"); err != nil {
 							store.Notify("双版导出失败: " + err.Error())
 						}
@@ -246,18 +249,19 @@ func scenaristConfigCard(store *app.Store) {
 
 func scenaristVerifierCard(store *app.Store) {
 	mui.Column().Style(StylePane).Children(func() {
-		PaneHeader("大金解码器校验", func() {
-			mui.Text("1 MiB 编码缓冲 · 4 MiB 对象缓冲 · 90 kHz").Style(StyleMuted)
+		PaneHeader("检查结果", func() {
 			mui.Dynamic(func() {
 				rep := store.SUPReport.Get()
 				if rep == nil {
-					Pill("未校验", ColTextMuted)
+					Pill("待检查", ColTextMuted)
 					return
 				}
-				if rep.Passed {
-					Pill("SCENARIST PASS", ColSuccess)
+				if rep.Passed && len(rep.Issues) > 0 {
+					Pill(fmt.Sprintf("%d 项建议", len(rep.Issues)), ColWarning)
+				} else if rep.Passed {
+					Pill("检查通过", ColSuccess)
 				} else {
-					Pill(fmt.Sprintf("%d 项风险", len(rep.Issues)), ColDanger)
+					Pill(fmt.Sprintf("%d 项待处理", len(rep.Issues)), ColDanger)
 				}
 			})
 		})
@@ -282,16 +286,16 @@ func scenaristVerifierCard(store *app.Store) {
 				rateColor = ColDanger
 			}
 			mui.Row().Style(s.Width(s.Fill), s.Shrink(0), s.Background(ColCanvas), s.Align(s.Stretch)).Children(func() {
-				MetricCellWithMeter("编码缓冲峰值 (≤1024 KB)", fmt.Sprintf("%.1f KB", codedKB), bufColor,
+				MetricCellWithMeter("编码缓冲峰值", fmt.Sprintf("%.1f KB", codedKB), bufColor,
 					codedKB, 1024, &mui.MeterLevels{Warning: 780, Critical: 960})
 				HairlineV()
-				MetricCellWithMeter("解码对象缓冲 (≤4096 KB)", fmt.Sprintf("%.1f KB", objKB), ColAccent,
+				MetricCellWithMeter("解码缓冲峰值", fmt.Sprintf("%.1f KB", objKB), ColAccent,
 					objKB, 4096, &mui.MeterLevels{Warning: 3200, Critical: 3900, NormalColor: ColAccent})
 				HairlineV()
-				MetricCellWithMeter("瞬时峰值码率", fmt.Sprintf("%d kbps", rep.PeakBitrateKbps), rateColor,
+				MetricCellWithMeter("峰值码率", fmt.Sprintf("%d kbps", rep.PeakBitrateKbps), rateColor,
 					float64(rep.PeakBitrateKbps), limitKbps, &mui.MeterLevels{Warning: limitKbps * 0.75, Critical: limitKbps * 0.95})
 				HairlineV()
-				MetricCell("DisplaySet / 调色板动画", fmt.Sprintf("%d / %d", rep.DisplaySetCount, rep.PaletteAnimCount), ColPurple)
+				MetricCell("画面更新 / 调色板动画", fmt.Sprintf("%d / %d", rep.DisplaySetCount, rep.PaletteAnimCount), ColPurple)
 			})
 			HairlineH()
 		})
@@ -373,9 +377,9 @@ func scenaristVerifierCard(store *app.Store) {
 				mui.Dynamic(func() {
 					rep := store.SUPReport.Get()
 					if rep == nil {
-						msg := "尚未校验。点击「重新校验」检查当前工程。"
+						msg := "点击「检查母版」查看码率和兼容性。"
 						if store.ExportBusy.Get() {
-							msg = "正在编码并校验当前工程…"
+							msg = "正在检查母版…"
 						}
 						mui.Column().Style(s.Padding(18)).Children(func() {
 							mui.Text(msg).Style(StyleMuted)
@@ -384,7 +388,7 @@ func scenaristVerifierCard(store *app.Store) {
 					}
 					if len(rep.Issues) == 0 && rep.Passed {
 						mui.Column().Style(s.Padding(18), s.Gap(8)).Children(func() {
-							mui.Text("✓ 所有 DisplaySet 均满足 Scenarist BD/UHD 解码器模型约束。").Style(s.FontSize(12), s.TextColor(ColSuccess))
+							mui.Text("码率和缓冲区用量均符合当前规格。").Style(s.FontSize(12), s.TextColor(ColSuccess))
 							mui.Text(store.SUPInspectSummary).Style(StyleMuted)
 						})
 						return
@@ -414,7 +418,7 @@ func scenaristVerifierCard(store *app.Store) {
 							})
 							if len(issue.EventIDs) > 0 {
 								targetID := issue.EventIDs[0]
-								mui.Button("定位行").Style(StyleGhostBtn).OnClick(func() {
+								mui.Button("查看字幕").Style(StyleGhostBtn).OnClick(func() {
 									store.SelectEvent(targetID)
 									store.ActiveTab.Set(0)
 								})

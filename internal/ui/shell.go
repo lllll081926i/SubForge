@@ -152,18 +152,12 @@ func AppView(store *app.Store) {
 }
 
 func topStudioBar(store *app.Store) {
-	mui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(58),
-		s.Shrink(0),
-		s.Background(ColSidebar),
-		s.PaddingX(20),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-		s.Gap(16),
+	mui.Row().DragWindow().Style(
+		s.Width(s.Fill), s.Height(CaptionHeight), s.Shrink(0), s.Background(ColSidebar),
+		s.Padding(0, 0, 0, 16), s.Align(s.Center),
 	).Children(func() {
 		// Left: Clean brand wordmark + interactive Project & Recent Projects popover (Figma/PR style)
-		mui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+		mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			mui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
 				studioMark()
 				mui.Text("SubForge").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(ColText))
@@ -171,27 +165,22 @@ func topStudioBar(store *app.Store) {
 			VSep()
 			mui.Dynamic(func() {
 				title := store.ProjectTitle.Get()
-				if rs := []rune(title); len(rs) > 14 {
-					title = string(rs[:9]) + "…" + string(rs[len(rs)-4:])
+				if rs := []rune(title); len(rs) > 12 {
+					title = string(rs[:7]) + "…" + string(rs[len(rs)-4:])
 				}
 				if store.IsDirty.Get() {
 					title = "• " + title
 				}
 				mui.PopoverMenuButton(title, func(m *mui.Menu) {
-					m.Item("新建空白 1080p 双语工程").OnClick(func() { store.NewBlankProject() })
-					m.Item("恢复最近快照…").OnClick(store.RecoverSnapshot)
-					m.Item("打开本地字幕文件…").Shortcut(mui.Cmd, mui.KeyO).OnClick(func() { store.BrowseOpenSubtitle() })
-					m.Item("打开本地视频片源…").Shortcut(mui.Cmd|mui.Shift, mui.KeyO).OnClick(func() { store.BrowseOpenVideo() })
+					m.Item("新建字幕").OnClick(func() { store.NewBlankProject() })
+					m.Item("恢复上次自动保存").OnClick(store.RecoverSnapshot)
+					m.Item("打开字幕…").Shortcut(mui.Cmd, mui.KeyO).OnClick(func() { store.BrowseOpenSubtitle() })
+					m.Item("打开视频…").Shortcut(mui.Cmd|mui.Shift, mui.KeyO).OnClick(func() { store.BrowseOpenVideo() })
 					m.Separator()
-					m.Item("退出工作台").Shortcut(mui.Cmd, mui.KeyQ).OnClick(func() {
-						if store.Quit != nil {
-							store.Quit()
-						}
-					})
-					m.Item("保存工程 (.ass)").Shortcut(mui.Cmd, mui.KeyS).OnClick(func() { store.SaveFromUI(false) })
-					m.Item("另存为 .ass…").Shortcut(mui.Cmd|mui.Shift, mui.KeyA).OnClick(func() { store.SaveFromUI(true) })
-					m.Item("一键多格式批量导出…").Shortcut(mui.Cmd|mui.Shift, mui.KeyE).OnClick(func() { store.OpenBatchExportModal() })
-					m.Item("直接导出 .sup 字幕…").Shortcut(mui.Cmd|mui.Shift, mui.KeyS).OnClick(func() { store.BrowseExportSUP(false) })
+					m.Item("保存").Shortcut(mui.Cmd, mui.KeyS).OnClick(func() { store.SaveFromUI(false) })
+					m.Item("另存为…").Shortcut(mui.Cmd|mui.Shift, mui.KeyA).OnClick(func() { store.SaveFromUI(true) })
+					m.Item("批量导出…").Shortcut(mui.Cmd|mui.Shift, mui.KeyE).OnClick(func() { store.OpenBatchExportModal() })
+					m.Item("导出蓝光字幕…").Shortcut(mui.Cmd|mui.Shift, mui.KeyS).OnClick(func() { store.BrowseExportSUP(false) })
 					if recents := store.RecentProjects.Peek(); len(recents) > 0 {
 						m.Separator()
 						for _, rp := range recents {
@@ -201,57 +190,15 @@ func topStudioBar(store *app.Store) {
 							})
 						}
 					}
-				}).Tooltip("工程文件菜单（新建 / 保存 / 另存为 / 最近工程 · 也支持直接拖放文件到窗口）").
-					Style(StyleFlatBtn, s.Font("monospace"), s.FontSize(12))
-			})
-		})
-
-		mui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4), s.Background(ColWaveCanvas), s.Radius(10)).Children(func() {
-			for i, name := range []string{"打轴", "排版", "母版", "转写"} {
-				mui.Dynamic(func() {
-					active := store.ActiveTab.Get() == i
-					btn := mui.Button(name).Tooltip(fmt.Sprintf("%s工作区  Ctrl+%d", name, i+1)).Style(StyleFlatBtn, s.FontWeight(s.Semibold), s.FontSize(13), s.PaddingX(17), s.PaddingY(7)).OnClick(func() { store.ActiveTab.Set(i) })
-					if active {
-						btn.Style(s.Background(ColAccentSoft), s.TextColor(ColAccent), s.Enter(s.Scale(0.96)), AnimModal)
-					}
-				})
-			}
-		})
-		// Right: Minimal high-signal action bar with native PopoverMenuButton & Tooltips
-		mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			mui.Dynamic(func() {
-				sub := store.SubRangeMode.Get()
-				lbl := "SDR · Mod"
-				if sub == 1 {
-					lbl = fmt.Sprintf("HDR10 %.0f%% · Mod", store.SUPHDRScale.Get())
-				} else if sub == 2 {
-					lbl = fmt.Sprintf("HLG %.0f%% · Mod", store.SUPHDRScale.Get())
-				}
-				if store.FilterEngine.Get() == 2 {
-					lbl = strings.Replace(lbl, "Mod", "CSRI", 1)
-				}
-				if store.FilterEngine.Get() == 1 {
-					lbl = strings.Replace(lbl, "Mod", "libass", 1)
-				}
-				mui.PopoverMenuButton(lbl, func(m *mui.Menu) {
-					m.Item("提亮还原 SDR 字幕 (100% · BT.709)").Subtitle("适配 HDR 字幕提亮至 SDR 纯白").OnClick(func() { store.ApplySubtitleRange(ass.RangeSDR, 100) })
-					m.Item("制作 HDR10 字幕 (203nit 压暗 · BT.2020)").Subtitle("护眼参考白，自动同步 TV.2020").OnClick(func() { store.ApplySubtitleRange(ass.RangeHDR10, store.SUPHDRScale.Peek()) })
-					m.Item("制作 HLG 字幕 (78% · BT.2020)").OnClick(func() { store.ApplySubtitleRange(ass.RangeHLG, 78) })
-					m.Item("导出 HDR + SDR 双版 ASS").OnClick(func() { _, _, _ = store.ExportDualHDRSDR("exports") })
 					m.Separator()
-					m.Item("预设：上中下英 (中白微描边 + 英亮土黄)").OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetZHTopENBot) })
-					m.Item("预设：上中下日 (中白微描边 + 日亮土黄)").OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetZHTopJABot) })
-					m.Item("预设：上英下中 / 上日下中").OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetENTopZHBot) })
-					m.Separator()
-					m.Item("引擎：内置 VSFilterMod (免 DLL)").OnClick(func() { store.SetFilterEngine(0) })
-					m.Item("引擎：标准 libass 严格兼容").OnClick(func() { store.SetFilterEngine(1) })
-					m.Item("引擎：外置 CSRI VSFilterMod.dll").OnClick(func() { store.SetFilterEngine(2) })
-				}).Tooltip("一键切换 SDR/HDR 字幕、双语样式预设与内置 VSFilterMod 滤镜引擎").Style(StyleGhostBtn)
+					m.Item("退出").Shortcut(mui.Cmd, mui.KeyQ).OnClick(func() {
+						if store.Quit != nil {
+							store.Quit()
+						}
+					})
+				}).Tooltip("文件 · "+store.ProjectTitle.Get()).
+					Style(StyleFlatBtn, s.Font("monospace"), s.FontSize(12), s.MaxWidth(158))
 			})
-			mui.Button("导入").
-				Tooltip("导入字幕、粘贴文本或转换单个文件").
-				Style(StyleGhostBtn).
-				OnClick(func() { store.OpenImportConvertModal() })
 			VSep()
 			mui.Button("↩").
 				Tooltip("撤销 (Ctrl+Z)").
@@ -261,36 +208,59 @@ func topStudioBar(store *app.Store) {
 				Tooltip("重做 (Ctrl+Y / Ctrl+Shift+Z)").
 				Style(StyleFlatBtn).
 				OnClick(func() { store.Redo() })
+		})
+		mui.Box().Style(s.Grow(1), s.MinWidth(8))
+		mui.Row().Style(s.Align(s.Center), s.Gap(3), s.Padding(3), s.Background(ColWaveCanvas), s.Radius(10)).Children(func() {
+			for i, name := range []string{"打轴", "排版", "母版", "转写"} {
+				mui.Dynamic(func() {
+					active := store.ActiveTab.Get() == i
+					btn := mui.Button(name).Tooltip(fmt.Sprintf("%s工作区  Ctrl+%d", name, i+1)).Style(StyleFlatBtn, s.FontWeight(s.Semibold), s.FontSize(13), s.PaddingX(14), s.PaddingY(6)).OnClick(func() { store.ActiveTab.Set(i) })
+					if active {
+						btn.Style(s.Background(ColAccentSoft), s.TextColor(ColAccent), s.Enter(s.Scale(0.96)), AnimModal)
+					}
+				})
+			}
+		})
+		mui.Box().Style(s.Grow(1), s.MinWidth(8))
+		mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+			mui.Button("导入").
+				Tooltip("导入字幕、粘贴文本或转换单个文件").
+				Style(StyleGhostBtn).
+				OnClick(func() { store.OpenImportConvertModal() })
 			mui.PopoverMenuButton("工具", func(m *mui.Menu) {
-				m.Item("打开本地视频片源…").Subtitle("支持窄画面上下加黑边至 16:9 / 16:10").OnClick(func() { store.BrowseOpenVideo() })
-				m.Item("视频上下加黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
+				m.Item("打开视频…").Subtitle("也可以把视频拖进窗口").OnClick(func() { store.BrowseOpenVideo() })
+				m.Item("视频黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
 				m.Item("切换黑边比例").Shortcut(mui.Cmd, mui.KeyL).OnClick(store.CycleVideoLetterboxPreset)
-				m.Item("一键多格式批量导出 (720p/1080p/4K)…").Shortcut(mui.Cmd|mui.Shift, mui.KeyE).OnClick(func() { store.OpenBatchExportModal() })
-				m.Item("直接导出 Blu-ray .sup 字幕…").Shortcut(mui.Cmd|mui.Shift, mui.KeyS).OnClick(func() { store.BrowseExportSUP(false) })
+				m.Item("批量导出…").Shortcut(mui.Cmd|mui.Shift, mui.KeyE).OnClick(func() { store.OpenBatchExportModal() })
+				m.Item("导出蓝光字幕…").Shortcut(mui.Cmd|mui.Shift, mui.KeyS).OnClick(func() { store.BrowseExportSUP(false) })
 				m.Separator()
-				m.Item("中英 / 双语自动识别对齐合并").OnClick(func() { store.BilingualModalOpen.Set(true) })
-				m.Item("智能断句、去标点与简繁转换").Subtitle("含 简→繁 / 繁→简 / 盘古之白 / SDH 清洗").OnClick(func() { store.PolishModalOpen.Set(true) })
-				m.Item("时间轴后处理 (TPP)").OnClick(func() { store.TPPModalOpen.Set(true) })
-				m.Item("批量偏移").Shortcut(mui.Cmd, mui.KeyI).OnClick(func() { store.ShiftModalOpen.Set(true) })
-				m.Item("逐行翻译助手 / 条件选行").OnClick(func() { store.OpenTranslationAssistant() })
+				m.Item("合并双语字幕…").OnClick(func() { store.BilingualModalOpen.Set(true) })
+				m.Item("整理字幕…").Subtitle("断句、标点、空格和简繁转换").OnClick(func() { store.PolishModalOpen.Set(true) })
+				m.Item("微调时间轴…").OnClick(func() { store.TPPModalOpen.Set(true) })
+				m.Item("调整时间…").Shortcut(mui.Cmd, mui.KeyI).OnClick(func() { store.ShiftModalOpen.Set(true) })
+				m.Item("逐行翻译…").OnClick(store.OpenTranslationAssistant)
+				m.Item("按条件选行…").OnClick(func() { store.ExecuteCommand("modal:select") })
 				m.Separator()
-				m.Item("ASS 样式管理 / 脚本属性").OnClick(func() {
+				m.Item("脚本属性…").OnClick(func() { store.ExecuteCommand("modal:script") })
+				m.Item("管理样式…").OnClick(func() {
 					store.LoadStyleToEditor(store.StyleSelectedName.Peek())
 					store.StyleModalOpen.Set(true)
 				})
-				m.Item("收集并打包工程字体").OnClick(func() { _, _ = store.ExportCollectedFonts("exports/fonts_pack", false) })
-				m.Item("Lua Automation 4 宏").OnClick(func() { store.LuaModalOpen.Set(true) })
+				m.Item("打包字体").OnClick(func() { _, _ = store.ExportCollectedFonts("exports/fonts_pack", false) })
+				m.Item("运行脚本…").OnClick(func() { store.LuaModalOpen.Set(true) })
 				m.Separator()
-				m.Item("工作区布局定制").OnClick(func() { store.Layout.ModalOpen.Set(true) })
+				m.Item("工作区布局").OnClick(func() { store.Layout.ModalOpen.Set(true) })
 				m.Item("快捷键速查").Shortcut(0, mui.KeyF1).OnClick(func() { store.HelpModalOpen.Set(true) })
-			}).Tooltip("精简高效工具菜单（更多命令按 Ctrl+K 极速搜索）").Style(StyleFlatBtn)
+			}).Tooltip("字幕工具").Style(StyleFlatBtn)
 			mui.Button("Ctrl K").
-				Tooltip("全局命令面板 (Ctrl+K)").
+				Tooltip("搜索命令  Ctrl+K").
 				Style(StyleFlatBtn).
 				OnClick(func() { store.CommandState.Open.Set(true) })
 			mui.Button("保存").Tooltip("保存工程  Ctrl+S").Style(StyleGhostBtn).OnClick(func() { store.SaveFromUI(false) })
 			mui.Button("导出").Tooltip("批量导出  Ctrl+Shift+E").Style(StyleAccentBtn).OnClick(store.OpenBatchExportModal)
 		})
+		mui.Box().Style(s.Width(14), s.Shrink(0))
+		captionControls(store)
 	})
 }
 
@@ -320,32 +290,51 @@ func bottomStatusBar(store *app.Store) {
 					mui.Text(store.ExportProgressText).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(ColAccent))
 					return
 				}
-				mui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(ColSuccess))
+				mui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(ColTextMuted))
 				mui.Text(func() string {
 					msg := []rune(store.ToastText.Get())
-					if len(msg) > 66 {
-						return string(msg[:65]) + "…"
+					if len(msg) > 52 {
+						return string(msg[:51]) + "…"
 					}
 					return string(msg)
-				}).Style(s.FontSize(11), s.TextColor(ColTextMuted))
+				}).Tooltip(store.ToastText).Style(s.FontSize(11), s.TextColor(ColTextMuted))
 			})
 		})
 
 		mui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			mui.Text(func() string {
-				rep := store.SUPReport.Get()
-				if rep == nil {
-					return "母版待校验"
+			mui.Dynamic(func() {
+				sub := store.SubRangeMode.Get()
+				lbl := "SDR · 内置"
+				if sub == 1 {
+					lbl = fmt.Sprintf("HDR10 %.0f%% · 内置", store.SUPHDRScale.Get())
+				} else if sub == 2 {
+					lbl = fmt.Sprintf("HLG %.0f%% · 内置", store.SUPHDRScale.Get())
 				}
-				if rep.Passed {
-					return fmt.Sprintf("母版通过 · %d kbps", rep.PeakBitrateKbps)
+				if store.FilterEngine.Get() == 2 {
+					lbl = strings.Replace(lbl, "内置", "VSFilterMod", 1)
 				}
-				return fmt.Sprintf("母版 %d 项告警 · %d kbps", len(rep.Issues), rep.PeakBitrateKbps)
-			}).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(ColTextMuted))
-
+				if store.FilterEngine.Get() == 1 {
+					lbl = strings.Replace(lbl, "内置", "libass", 1)
+				}
+				mui.PopoverMenuButton(lbl, func(m *mui.Menu) {
+					m.Item("SDR 字幕").Subtitle("标准亮度 · BT.709").OnClick(func() { store.ApplySubtitleRange(ass.RangeSDR, 100) })
+					m.Item("HDR10 字幕").Subtitle("使用母版页设置的亮度").OnClick(func() { store.ApplySubtitleRange(ass.RangeHDR10, store.SUPHDRScale.Peek()) })
+					m.Item("HLG 字幕 · 78%").OnClick(func() { store.ApplySubtitleRange(ass.RangeHLG, 78) })
+					m.Item("导出 HDR 和 SDR 两版字幕").OnClick(func() { store.ExecuteCommand("range:dual") })
+					m.Separator()
+					m.Item("中文在上，英语在下").OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetZHTopENBot) })
+					m.Item("中文在上，日语在下").OnClick(func() { store.ApplyBilingualStylePreset(ass.PresetZHTopJABot) })
+					m.Item("英语在上，中文在下").OnClick(func() { store.ExecuteCommand("preset:en_zh") })
+					m.Item("日语在上，中文在下").OnClick(func() { store.ExecuteCommand("preset:ja_zh") })
+					m.Separator()
+					m.Item("内置渲染").OnClick(func() { store.SetFilterEngine(0) })
+					m.Item("libass").OnClick(func() { store.SetFilterEngine(1) })
+					m.Item("VSFilterMod").OnClick(func() { store.SetFilterEngine(2) })
+				}).Tooltip("字幕亮度、双语样式和渲染方式").Style(StyleFlatBtn)
+			})
 			VSep()
-			mui.Button("布局").Tooltip("自定义拖拽与面板方向").Style(StyleFlatBtn).OnClick(func() { store.Layout.ModalOpen.Set(true) })
-			mui.Button("快捷键").Tooltip("查看快捷键速查表 (F1)").Style(StyleFlatBtn).OnClick(func() { store.HelpModalOpen.Set(true) })
+			mui.Button("布局").Tooltip("调整工作区布局").Style(StyleFlatBtn).OnClick(func() { store.Layout.ModalOpen.Set(true) })
+			mui.Button("快捷键").Tooltip("快捷键  F1").Style(StyleFlatBtn).OnClick(func() { store.HelpModalOpen.Set(true) })
 		})
 	})
 }

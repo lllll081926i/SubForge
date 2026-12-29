@@ -43,7 +43,7 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	if !tester.HasText("排版画布") {
 		t.Fatalf("expected Typesetting Studio canvas header")
 	}
-	if !tester.HasText("内置滤镜引擎 (VSFilterMod)") {
+	if !tester.HasText("渲染方式") {
 		t.Fatalf("expected built-in VSFilterMod engine panel in Typeset Studio")
 	}
 	// Test non-destructive live preview without mutating doc
@@ -60,13 +60,13 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	tester.Frame()
 
 	// Test one-click HDR10 dimming & SDR brightening restore via UI buttons
-	if err := tester.Click("HDR10 压暗"); err != nil {
+	if err := tester.Click("HDR10"); err != nil {
 		t.Fatalf("click HDR10 压暗 failed: %v", err)
 	}
 	if store.SubRangeMode.Peek() != 1 {
 		t.Fatalf("expected SubRangeMode=1 (HDR10) after clicking HDR10 压暗")
 	}
-	if err := tester.Click("SDR 提亮 100%"); err != nil {
+	if err := tester.Click("SDR"); err != nil {
 		t.Fatalf("click SDR 提亮 100%% failed: %v", err)
 	}
 	if store.SubRangeMode.Peek() != 0 {
@@ -77,14 +77,14 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	store.FXPanelTab.Set(0)
 	tester.Frame()
 	beforeEvents := len(store.Doc.Events)
-	if err := tester.Click("Blur & Glow"); err != nil {
+	if err := tester.Click("柔光"); err != nil {
 		t.Fatalf("click Blur & Glow failed: %v", err)
 	}
 	if len(store.Doc.Events) <= beforeEvents {
 		t.Fatalf("expected Blur & Glow to add glow layer events, before=%d after=%d", beforeEvents, len(store.Doc.Events))
 	}
 	afterGlow := len(store.Doc.Events)
-	if err := tester.Click("卡拉OK星光"); err != nil {
+	if err := tester.Click("星光歌词"); err != nil {
 		t.Fatalf("click Karaoke Sparkle FX failed: %v", err)
 	}
 	if len(store.Doc.Events) <= afterGlow {
@@ -94,7 +94,7 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	// 3. Switch to Scenarist SUP Mastering Studio and trigger Auto-Fix
 	store.ActiveTab.Set(2)
 	tester.Frame()
-	if !tester.HasText("SDR / HDR 母版") {
+	if !tester.HasText("母版设置") {
 		t.Fatalf("expected Scenarist Mastering Studio header")
 	}
 	if err := tester.Click("优化码率"); err != nil {
@@ -112,22 +112,20 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	// 4. Switch to Local ASR & AI-Native Studio, verify Qwen3-ASR + live embedded MCP Server!
 	store.ActiveTab.Set(3)
 	tester.Frame()
-	if !tester.HasText("本地离线 ASR") {
-		t.Fatalf("expected Local ASR Studio header")
+	if !tester.HasText("语音转写") || !tester.HasText("选择视频…") || tester.HasText("开始转写") || tester.HasText("添加到字幕") {
+		t.Fatal("没有真实音轨时应提供选择视频入口")
 	}
-	if !tester.HasText("协作与自动化") {
-		t.Fatalf("expected AI-Native live MCP Hub card in Studio 4")
+	if err := tester.Click("连接设置"); err != nil || !tester.HasText("启动 MCP") {
+		t.Fatal("无法打开外部连接设置", err)
 	}
-	if err := tester.Click("开始转写"); err != nil {
-		t.Fatalf("click Start ASR failed: %v", err)
-	}
+	store.RunLocalASR()
 	if len(store.ASRSegments.Peek()) != 0 || store.ASRRunning.Peek() {
 		t.Fatal("演示音轨不能产生转写结果")
 	}
 	store.ASRSegments.Set([]asr.TranscriptSegment{{StartMS: 100, EndMS: 1100, Text: "待校对片段"}})
 	tester.Frame()
 	beforeASRCommit := len(store.Doc.Events)
-	if err := tester.Click("写入字幕轨"); err != nil {
+	if err := tester.Click("添加到字幕"); err != nil {
 		t.Fatalf("click Commit ASR failed: %v", err)
 	}
 	if len(store.Doc.Events) <= beforeASRCommit {
@@ -199,10 +197,10 @@ waitHTTP:
 	// 7. Open Lua Automation 4 dialog and run macro
 	store.LuaModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("Lua Automation 4 兼容引擎") {
+	if !tester.HasText("字幕脚本") {
 		t.Fatalf("expected Lua Automation 4 modal dialog to open")
 	}
-	if err := tester.Click("运行所选脚本"); err != nil {
+	if err := tester.Click("运行脚本"); err != nil {
 		t.Fatalf("click Execute Lua Macro failed: %v", err)
 	}
 	if store.LuaModalOpen.Peek() {
@@ -250,7 +248,7 @@ waitHTTP:
 	store.LoadStyleToEditor("Default")
 	store.StyleModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("ASS 样式管理器") {
+	if !tester.HasText("管理样式") {
 		t.Fatalf("expected Style Manager modal to render")
 	}
 	store.StyleFontSize.Set(68)
@@ -267,7 +265,7 @@ waitHTTP:
 	// 11. Scope-aware Regex Find & Replace modal (Text-Only protects ASS tags)
 	store.FindModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("正则查找与作用域替换") {
+	if !tester.HasText("查找和替换") {
 		t.Fatalf("expected Find & Replace modal to render")
 	}
 	store.FindQuery.Set("SubForge")
@@ -406,7 +404,7 @@ waitHTTP:
 	}
 	store.HelpModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("快捷键与鼠标手势速查") {
+	if !tester.HasText("快捷键和手势") {
 		t.Fatalf("expected Shortcuts Help modal to render")
 	}
 	store.HelpModalOpen.Set(false)
@@ -415,7 +413,7 @@ waitHTTP:
 	store.ActiveTab.Set(0)
 	store.OpenBatchExportModal()
 	tester.Frame()
-	if !tester.HasText("SRT 始终按标准 16:9 比例制作") {
+	if !tester.HasText("SRT 和 WebVTT 不区分分辨率") {
 		t.Fatalf("expected Batch Export modal with 16:9 SRT callout to render")
 	}
 	store.IOModalOpen.Set(false)
@@ -423,7 +421,7 @@ waitHTTP:
 	store.ApplyCustomVideoLetterbox(80, 180)
 	store.PadModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("视频上下加黑边") {
+	if !tester.HasText("视频黑边") {
 		t.Fatalf("expected Video Letterbox dialog to render")
 	}
 	store.PadModalOpen.Set(false)

@@ -63,7 +63,7 @@ func (s *Store) CaptureSelectionAsCustomTemplate() (ass.CustomTemplate, error) {
 	}
 	s.persistCustomTemplateLib()
 	s.PreviewTemplate("custom:" + tpl.ID)
-	s.Notify(fmt.Sprintf("✓ 已保存自定义模板「%s」并自动捕获所选语种预览文本", tpl.Name))
+	s.Notify(fmt.Sprintf("已保存模板「%s」", tpl.Name))
 	return tpl, nil
 }
 
@@ -74,7 +74,7 @@ func (s *Store) AddSelectedLanguagesToCustomPreviewText() int {
 	sel := s.ActiveTargetIDs()
 	captured := ass.CaptureSelectedLanguages(s.Doc, sel)
 	if len(captured) == 0 {
-		s.Notify("未在选中行中检测到有效文本")
+		s.Notify("所选字幕没有文字")
 		return 0
 	}
 	merged := copyLangMap(s.CustomPreviewTxt.Peek())
@@ -88,7 +88,7 @@ func (s *Store) AddSelectedLanguagesToCustomPreviewText() int {
 	s.CustomPreviewTxt.Set(merged)
 	s.persistCustomTemplateLib()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已将当前选中行的 %s 添加为自定义预览文本", strings.Join(langs, " + ")))
+	s.Notify(fmt.Sprintf("预览文字已更新 · %s", strings.Join(langs, " + ")))
 	return len(langs)
 }
 
@@ -97,7 +97,7 @@ func (s *Store) ClearCustomPreviewText() {
 	s.CustomPreviewTxt.Set(map[string]string{})
 	s.persistCustomTemplateLib()
 	s.RefreshVideoFrame()
-	s.Notify("已清除自定义预览文本，恢复内置示例")
+	s.Notify("已恢复示例文字")
 }
 
 // DeleteCustomTemplate removes a saved custom template by ID.
@@ -137,7 +137,7 @@ func (s *Store) ApplyCustomTemplate(id string) int {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已将自定义模板「%s」应用至 %d 行字幕", tpl.Name, n))
+	s.Notify(fmt.Sprintf("已将自定义模板「%s」应用至 %d 行字幕", tpl.Name, n))
 	return n
 }
 
@@ -162,7 +162,7 @@ func (s *Store) MergeBilingualInCurrentDoc() ass.BilingualMergeReport {
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 双语自动对齐完成：%s + %s · 匹配 %d 组（漂移补偿 %+dms）",
+	s.Notify(fmt.Sprintf("%s 和 %s 已对齐 %d 组 · 偏移 %+d 毫秒",
 		ass.LangDisplayName(rep.PrimaryLang), ass.LangDisplayName(rep.SecondaryLang), rep.MatchedPairs, rep.EstimatedShiftMS))
 	return rep
 }
@@ -218,7 +218,7 @@ func (s *Store) MergeBilingualWithSecondSource() (ass.BilingualMergeReport, erro
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 双语自动识别合并完成：%s + %s · 对齐 %d 组（自动补偿 %+dms · 共 %d 行）",
+	s.Notify(fmt.Sprintf("%s 和 %s 已对齐 %d 组 · 偏移 %+d 毫秒，共 %d 行",
 		ass.LangDisplayName(rep.PrimaryLang), ass.LangDisplayName(rep.SecondaryLang), rep.MatchedPairs, rep.EstimatedShiftMS, rep.TotalEvents))
 	return rep, nil
 }
@@ -251,8 +251,7 @@ func (s *Store) RunTextPolish(selectedOnly bool) ass.TextPolishReport {
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 字幕规范整理完成：修改 %d 行 · 标点改空格 %d · 盘古空格 %d · 断行 %d · 拆条 %d · 清除SDH %d",
-		rep.LinesModified, rep.PunctCleaned, rep.PanguFixed, rep.LinesWrapped, rep.LinesSplit, rep.SDHRemoved))
+	s.Notify(fmt.Sprintf("已整理 %d 行字幕", rep.LinesModified))
 	return rep
 }
 
@@ -274,7 +273,7 @@ func (s *Store) QuickDialoguePunctToSpace() ass.TextPolishReport {
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 中文对白去标点改空格完成：整理 %d 行（逗号/句号改空格，保护时间小数与问号叹号）", rep.LinesModified))
+	s.Notify(fmt.Sprintf("已整理 %d 行标点", rep.LinesModified))
 	return rep
 }
 
@@ -287,14 +286,14 @@ func (s *Store) QuickAutoBreakLines() ass.TextPolishReport {
 		MaxENCharsPerLine: int(s.PolishMaxEN.Peek()),
 	}
 	var rep ass.TextPolishReport
-	_ = s.History.Commit(s.Doc, "一键智能语义断句", func(d *ass.Document) error {
+	_ = s.History.Commit(s.Doc, "自动换行", func(d *ass.Document) error {
 		rep = ass.PolishDocumentText(d, nil, opts)
 		return nil
 	})
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 智能断句完成：平衡折行 %d 条超长字幕（中文≤%d字 / 英文≤%d字符）", rep.LinesWrapped, opts.MaxZHCharsPerLine, opts.MaxENCharsPerLine))
+	s.Notify(fmt.Sprintf("已为 %d 条字幕换行 · 中文 %d 字，英文 %d 字符", rep.LinesWrapped, opts.MaxZHCharsPerLine, opts.MaxENCharsPerLine))
 	return rep
 }
 
@@ -314,7 +313,7 @@ func (s *Store) ConvertZHScript(toTraditional bool) int {
 	s.reconcileSelectionAfterHistory()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ %s完成：已转换 %d 条字幕（完整保留 ASS 特效标签与两岸词表）", label, changed))
+	s.Notify(fmt.Sprintf("%s · 已转换 %d 条字幕", label, changed))
 	return changed
 }
 
@@ -339,7 +338,7 @@ func (s *Store) ExportCollectedFonts(outDir string, embedInDoc bool) (fx.FontCol
 		return rep, err
 	}
 	s.RefreshDerived()
-	s.Notify(fmt.Sprintf("✓ 字体收集完成：已打包 %d 个字体至 %s · 内嵌 %d 个 · 缺失 %d 个",
+	s.Notify(fmt.Sprintf("已收集 %d 个字体到 %s · 已嵌入 %d 个，缺少 %d 个",
 		len(rep.ExportedFiles), outDir, rep.EmbeddedCount, len(rep.MissingFonts)))
 	return rep, nil
 }
@@ -374,7 +373,7 @@ func (s *Store) ApplyAEMotionPreset(preset fx.MotionPresetID) int {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✨ 已应用 AE 动效预设 (%s · %dms) 至 %d 行", preset, durMS, applied))
+	s.Notify(fmt.Sprintf("已应用%s · %d 毫秒，共 %d 行", preset, durMS, applied))
 	return applied
 }
 

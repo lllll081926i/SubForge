@@ -116,7 +116,7 @@ func (s *Store) ReorderTableRows(rows []int, to int) {
 	}
 	// Only reorder when table is in default document order and unfiltered
 	if s.FilterMode.Peek() != "all" || s.TableSort.Peek().Column != "" {
-		s.Notify("拖拽重排仅在「全部 / 默认排序」视图下生效")
+		s.Notify("切换到「全部」并恢复默认排序后，即可拖动字幕")
 		return
 	}
 	_ = s.History.Commit(s.Doc, "拖拽重排字幕行", func(d *ass.Document) error {
@@ -125,7 +125,6 @@ func (s *Store) ReorderTableRows(rows []int, to int) {
 	})
 	s.RefreshDerived()
 	s.Notify(fmt.Sprintf("已调整 %d 行字幕顺序", len(rows)))
-	s.ShowNativeToast("已调整字幕行顺序", fmt.Sprintf("移动了 %d 行", len(rows)), "", true)
 }
 
 // DeleteSelectedEvents removes all currently selected subtitle rows (undoable, keeps at least 1 row).
@@ -145,10 +144,14 @@ func (s *Store) DeleteSelectedEvents() int {
 		delSet[id] = true
 	}
 	deleted := 0
+	first := -1
 	_ = s.History.Commit(s.Doc, "删除选中字幕行", func(d *ass.Document) error {
 		kept := make([]*ass.Event, 0, len(d.Events))
 		for _, ev := range d.Events {
 			if delSet[ev.ID] && len(d.Events)-deleted > 1 {
+				if first < 0 {
+					first = len(kept)
+				}
 				deleted++
 				continue
 			}
@@ -158,12 +161,11 @@ func (s *Store) DeleteSelectedEvents() int {
 		return nil
 	})
 	if deleted > 0 && len(s.Doc.Events) > 0 {
-		s.SelectedSet.Clear()
-		s.SelectedSet.Add(s.Doc.Events[0].ID)
-		s.SelectEvent(s.Doc.Events[0].ID)
+		id := s.Doc.Events[min(first, len(s.Doc.Events)-1)].ID
+		s.SelectedSet.Replace(id)
+		s.SelectEvent(id)
 		s.RefreshDerived()
-		s.Notify(fmt.Sprintf("已删除 %d 行字幕（可 Ctrl+Z 撤销）", deleted))
-		s.ShowNativeToast("已删除字幕行", fmt.Sprintf("移除了 %d 行", deleted), "", true)
+		s.Notify(fmt.Sprintf("已删除 %d 行字幕 · Ctrl+Z 撤销", deleted))
 	}
 	return deleted
 }
@@ -180,15 +182,10 @@ func (s *Store) HandleDroppedFiles(files []string) {
 		ext := strings.ToLower(filepath.Ext(f))
 		switch ext {
 		case ".ass", ".ssa", ".srt", ".vtt", ".lrc":
-			if fmtKind, n, err := s.ImportSubtitleFromFile(f); err == nil {
-				s.ShowNativeToast("已拖放导入字幕", fmt.Sprintf("%s (%s · %d 行)", filepath.Base(f), strings.ToUpper(string(fmtKind)), n), "", true)
-			}
+			_, _, _ = s.ImportSubtitleFromFile(f)
 		case ".sup":
-			s.ActiveTab.Set(2)
-			if err := s.InspectExternalSUP(f); err == nil {
-				s.ShowNativeToast("外部 SUP 逆向体检完成", filepath.Base(f), "", false)
-			} else {
-				s.Notify("SUP 检查失败 · " + err.Error())
+			if err := s.InspectExternalSUP(f); err != nil {
+				s.Notify("无法检查蓝光字幕 · " + err.Error())
 			}
 		case ".mp4", ".mkv", ".mov", ".m2ts", ".ts", ".webm", ".avi":
 			s.loadVideo(f)

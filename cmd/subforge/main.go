@@ -42,21 +42,43 @@ func main() {
 		}
 	})
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "SubForge Studio",
-			Width:           1440,
-			Height:          900,
-			MinWidth:        1120,
-			MinHeight:       720,
-			BackgroundColor: "#11151C",
-			StateKey:        "subforge-main-studio",
+		var win *mygo.Window
+		store.Minimize = func() { win.Minimize() }
+		store.ToggleMaximize = func() { win.ToggleMaximize() }
+		store.Quit = func() { win.Close() }
+		win = mygo.NewWindow(mygo.WindowOptions{
+			Title:             "SubForge Studio",
+			TitleBarStyle:     mygo.TitleBarHidden,
+			HideWindowButtons: true,
+			TitleBarHeight:    ui.CaptionHeight,
+			Width:             1440,
+			Height:            900,
+			MinWidth:          1120,
+			MinHeight:         720,
+			BackgroundColor:   "#11151C",
+			StateKey:          "subforge-main-studio",
 			Content: mui.View(func() {
 				ui.AppView(store)
 			}),
 		})
 
 		_ = win.SetIcon(icon)
-		store.Quit = func() { win.Close() }
+		syncMaximized := func() { store.Maximized.Set(win.IsMaximized()) }
+		win.OnMaximize(syncMaximized)
+		win.OnUnmaximize(syncMaximized)
+		win.OnRestore(syncMaximized)
+		syncMaximized()
+		store.ChooseExportFolder = func() {
+			dir, _ := filepath.Abs(store.BatchOutDir.Peek())
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择导出文件夹", DefaultPath: dir, Directory: true, CreateDirectories: true})
+			if err != nil {
+				store.Notify("无法打开文件夹 · " + err.Error())
+				return
+			}
+			if len(paths) > 0 {
+				store.BatchOutDir.Set(paths[0])
+			}
+		}
 		store.ConfirmChange = func() bool { return app.ConfirmProjectChange(store) }
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !ending && !store.CanReplace() {

@@ -134,7 +134,7 @@ func runWinFileDialog(save bool, title, defaultName, defaultExt string, filters 
 }
 
 func ConfirmProjectChange(s *Store) bool {
-	text, _ := syscall.UTF16PtrFromString("是否保存当前工程的修改？\n选择“否”放弃修改，选择“取消”返回编辑。")
+	text, _ := syscall.UTF16PtrFromString("保存对「" + s.ProjectTitle.Peek() + "」的修改吗？")
 	title, _ := syscall.UTF16PtrFromString("SubForge · 未保存的修改")
 	answer, err := windows.MessageBox(0, text, title, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON3)
 	if err != nil {

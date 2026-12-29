@@ -58,9 +58,61 @@ for _ in range(300):
     time.sleep(0.1)
 if not windows:
     raise RuntimeError(f"未检测到窗口，进程退出码 {proc.poll()}")
-time.sleep(2)
-if not user.PostMessageW(windows[0], 0x10, 0, 0) or proc.wait(timeout=30) != 0:
-    raise RuntimeError("窗口未正常关闭")
+# 只向本次启动的应用发送鼠标事件，不移动系统指针。
+hwnd = windows[0]
+user.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+user.FindWindowExW.restype = wintypes.HWND
+user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user.GetDpiForWindow.argtypes = [wintypes.HWND]
+user.IsZoomed.argtypes = [wintypes.HWND]
+user.IsIconic.argtypes = [wintypes.HWND]
+user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+user.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+
+
+def wait_window(condition, message):
+    for _ in range(100):
+        if condition():
+            time.sleep(0.35)
+            return
+        time.sleep(0.05)
+    raise RuntimeError(message)
+
+
+def click_caption(offset):
+    surface = user.FindWindowExW(hwnd, None, "MyGoSurface", None)
+    rect = wintypes.RECT()
+    if not surface or not user.GetClientRect(surface, ctypes.byref(rect)):
+        raise RuntimeError("未找到应用绘制的标题栏")
+    scale = user.GetDpiForWindow(hwnd) / 96
+    point = (round(24 * scale) << 16) | (rect.right - round(offset * scale))
+    for message, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):
+        if not user.PostMessageW(surface, message, keys, point):
+            raise RuntimeError("标题栏点击失败")
+        time.sleep(0.08)
+
+
+try:
+    time.sleep(2)
+    if user.IsZoomed(hwnd):
+        user.ShowWindowAsync(hwnd, 9)
+        wait_window(lambda: not user.IsZoomed(hwnd), "未恢复窗口")
+    click_caption(72)
+    wait_window(lambda: user.IsZoomed(hwnd), "最大化按钮未生效")
+    click_caption(72)
+    wait_window(lambda: not user.IsZoomed(hwnd), "还原按钮未生效")
+    click_caption(120)
+    wait_window(lambda: user.IsIconic(hwnd), "最小化按钮未生效")
+    user.ShowWindowAsync(hwnd, 9)
+    wait_window(lambda: not user.IsIconic(hwnd), "未从最小化恢复")
+    click_caption(24)
+    if proc.wait(timeout=15) != 0:
+        raise RuntimeError("关闭按钮未正常退出")
+    print("自绘标题栏最大化、还原、最小化和关闭通过", flush=True)
+finally:
+    if proc.poll() is None:
+        user.PostMessageW(hwnd, 0x10, 0, 0)
 if not (app / "SubForgeData").is_dir():
     raise RuntimeError("未进入绿色模式")
 print("桌面启动与退出通过", flush=True)

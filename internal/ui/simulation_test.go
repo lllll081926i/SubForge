@@ -66,8 +66,8 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 
 	// 2. Real Mouse Drag on Split Dividers + Layout Preset Swapping + JSON Persistence!
 	beforeTop := store.Layout.TimingTopPct.Peek()
-	// 工作区上下边界分别在 59 和 871，分隔线位于中点。
-	tester.Drag(mui.Point{X: 720, Y: 465}, mui.Point{X: 720, Y: 540})
+	// 工作区上下边界分别在 49 和 871，分隔线位于中点。
+	tester.Drag(mui.Point{X: 720, Y: 460}, mui.Point{X: 720, Y: 540})
 	tester.Frame()
 	afterTop := store.Layout.TimingTopPct.Peek()
 	t.Logf("Split vertical drag: before=%.1f%% after=%.1f%%", beforeTop, afterTop)
@@ -111,12 +111,12 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	// 3a. Shift Times (Ctrl+I)
 	tester.Key(mui.Cmd, mui.KeyI)
 	tester.Frame()
-	if !store.ShiftModalOpen.Peek() || !tester.HasText("批量时间轴偏移") {
+	if !store.ShiftModalOpen.Peek() || !tester.HasText("调整字幕时间") {
 		t.Fatalf("Ctrl+I did not open Shift Times modal")
 	}
 	origStart := store.Doc.Events[0].StartMS
-	store.ShiftDeltaMS.Set("250")
-	if err := tester.Click("⏱ 执行时间偏移"); err != nil {
+	store.ShiftAmount.Set("250")
+	if err := tester.Click("应用偏移"); err != nil {
 		t.Fatalf("click Execute Shift Times failed: %v", err)
 	}
 	if store.Doc.Events[0].StartMS != origStart+250 {
@@ -126,33 +126,33 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	// 3b. Timing Post-Processor (TPP) modal + Screenshot!
 	store.TPPModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("Aegisub 时间轴后处理") {
+	if !tester.HasText("微调时间轴") {
 		t.Fatalf("expected TPP modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "06_tpp_modal.png")
-	if err := tester.Click("执行时间轴后处理"); err != nil {
+	if err := tester.Click("应用调整"); err != nil {
 		t.Fatalf("click Execute TPP failed: %v", err)
 	}
 
 	// 3c. Select Lines modal (select by style/text)
 	store.SelectModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("按条件批量选行") {
+	if !tester.HasText("按条件选行") {
 		t.Fatalf("expected Select Lines modal to render")
 	}
 	store.SelectPattern.Set("星")
-	if err := tester.Click("立即筛选选中"); err != nil {
+	if err := tester.Click("选中匹配行"); err != nil {
 		t.Fatalf("click Select Lines failed: %v", err)
 	}
 
 	// 3d. Translation Assistant modal
 	store.OpenTranslationAssistant()
 	tester.Frame()
-	if !tester.HasText("逐行翻译助手") {
+	if !tester.HasText("逐行翻译") {
 		t.Fatalf("expected Translation Assistant modal to render")
 	}
 	store.TransDraft.Set("The starry sky last night was clearer than imagined.")
-	if err := tester.Click("↵ 提交译文并下一行"); err != nil {
+	if err := tester.Click("确认并继续"); err != nil {
 		t.Fatalf("click Commit Translation failed: %v", err)
 	}
 	store.TransModalOpen.Set(false)
@@ -160,7 +160,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	// 3e. Layout Customizer modal + Screenshot!
 	store.Layout.ModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("工作区布局定制") {
+	if !tester.HasText("工作区布局") {
 		t.Fatalf("expected Layout Customizer modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "07_layout_customizer.png")
@@ -171,11 +171,11 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	store.IOExportPath.Set(srtOutPath)
 	store.OpenImportConvertModal()
 	tester.Frame()
-	if !tester.HasText("字幕导入 / 格式互转与一键多规格导出") {
+	if !tester.HasText("导入和导出") {
 		t.Fatalf("expected Subtitle Import/Convert modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "08_import_convert_modal.png")
-	if err := tester.Click("导出转换文件"); err != nil {
+	if err := tester.Click("导出文件"); err != nil {
 		t.Fatalf("click Export Converted Subtitle failed: %v", err)
 	}
 	if _, err := os.Stat(srtOutPath); err != nil {
@@ -229,7 +229,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	store.ActiveTab.Set(0)
 	store.BilingualModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("中英 / 双语自动识别、对齐与合并") {
+	if !tester.HasText("合并双语字幕") {
 		t.Fatalf("expected Bilingual Merge modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "09_bilingual_merge_modal.png")
@@ -237,7 +237,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 
 	store.PolishModalOpen.Set(true)
 	tester.Frame()
-	if !tester.HasText("智能断句、对白标点规范与字幕圈实用小工具") {
+	if !tester.HasText("整理字幕") {
 		t.Fatalf("expected Text Polish modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "10_text_polish_modal.png")
@@ -252,7 +252,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 
 	store.OpenBatchExportModal()
 	settleModal()
-	if !tester.HasText("SRT 始终按标准 16:9 比例制作") {
+	if !tester.HasText("SRT 和 WebVTT 不区分分辨率") {
 		t.Fatalf("expected Batch Export modal to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "12_batch_export_modal.png")
@@ -262,7 +262,7 @@ func TestFullSimulationLayoutsModalsAndVisualScreenshots(t *testing.T) {
 	store.ApplyCustomVideoLetterbox(80, 180)
 	store.PadModalOpen.Set(true)
 	settleModal()
-	if !tester.HasText("视频上下加黑边") {
+	if !tester.HasText("视频黑边") {
 		t.Fatalf("expected Video Letterbox dialog to render")
 	}
 	saveTesterPNG(t, tester, shotDir, "13_video_letterbox_modal.png")
@@ -382,5 +382,69 @@ func TestMyGoNativeFeaturesAnd5000RowSmoothness(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		store.CurrentMS.Set(int64(1500 + i*10)) // same/adjacent frames exercise YUV cache!
 		tester.Frame()
+	}
+}
+
+func TestCaptionControls(t *testing.T) {
+	store := app.NewStoreWithDataDir(t.TempDir())
+	defer store.Close()
+	var minimize, toggle, closeCount int
+	store.Minimize = func() { minimize++ }
+	store.ToggleMaximize = func() { toggle++; store.Maximized.Set(!store.Maximized.Peek()) }
+	store.Quit = func() { closeCount++ }
+	store.ProjectTitle.Set("第三季第四集_这个文件名很长很长_校对版本.ass")
+	store.IsDirty.Set(true)
+	for _, width := range []float32{1120, 1440, 1920} {
+		tester := mui.NewTester(func() { ui.AppView(store) }, width, 720)
+		tester.Frame()
+		tester.MoveTo(mui.Point{X: width - 24, Y: 24})
+		tester.Advance(220 * time.Millisecond)
+		tester.Frame()
+		img := tester.Image()
+		for _, pt := range [][2]int{{int(width) - 1, 0}, {int(width) - 48, 0}, {int(width) - 1, 47}} {
+			r, g, b, _ := img.At(pt[0], pt[1]).RGBA()
+			if r < 2*g || r < 2*b || r < 0x9000 {
+				t.Fatal("关闭按钮悬停色未铺满右上角", pt, r, g, b)
+			}
+		}
+		if dir := os.Getenv("SUBFORGE_SHOT_DIR"); dir != "" && width == 1440 {
+			tester.MoveTo(mui.Point{X: width - 24, Y: 24})
+			saveTesterPNG(t, tester, dir, "17_caption_hover.png")
+		}
+		for i, name := range []string{"最小化", "最大化", "关闭窗口"} {
+			node, ok := tester.AccessByRole(mui.RoleButton, name)
+			want := mui.Rect{X: width - 144 + float32(i)*48, Y: 0, W: 48, H: 48}
+			if i == 1 && tester.MaximizeButton() != want {
+				t.Fatal("系统贴靠区域与最大化按钮不一致", tester.MaximizeButton(), want)
+			}
+			if !ok || node.Bounds != want {
+				t.Fatalf("%g 宽度下 %s 区域 %v，应为 %v", width, name, node.Bounds, want)
+			}
+			pt := mui.Point{X: want.X + 24, Y: 1}
+			if tester.DragRegionAt(pt) {
+				t.Fatal("按钮和拖动区重叠", name)
+			}
+			tester.ClickAt(pt)
+			tester.Frame()
+			if i == 1 {
+				if _, ok := tester.AccessNamed("还原"); !ok {
+					t.Fatal("未显示还原按钮")
+				}
+				tester.ClickAt(pt)
+				tester.Frame()
+			}
+		}
+		if minimize != 1 || toggle != 2 || closeCount != 1 {
+			t.Fatal(minimize, toggle, closeCount)
+		}
+		minimize, toggle, closeCount = 0, 0, 0
+		if !tester.DragRegionAt(mui.Point{X: 70, Y: 21}) {
+			t.Fatal("品牌区域无法拖动")
+		}
+		tester.ClickCount(mui.Point{X: 70, Y: 21}, 2)
+		if tester.TitleBarDoubleClicks() != 1 {
+			t.Fatal("标题栏双击未交给系统处理")
+		}
+		tester.Close()
 	}
 }

@@ -297,7 +297,7 @@ func videoPreviewCard(store *app.Store) {
 		).Children(func() {
 			mui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				mui.Text("视频预览").Style(StyleTitle, s.Shrink(0))
-				mui.Button("打开").Tooltip("打开本地视频片源…（也支持直接拖放视频到窗口）").Style(StyleFlatBtn).OnClick(func() {
+				mui.Button("打开").Tooltip("打开视频或拖入窗口").Style(StyleFlatBtn).OnClick(func() {
 					store.BrowseOpenVideo()
 				})
 				mui.Text(func() string {
@@ -324,7 +324,7 @@ func videoPreviewCard(store *app.Store) {
 						m.Separator()
 						tmLbl := "开启 HDR → SDR 色调映射预览"
 						if store.VideoToneMap.Peek() {
-							tmLbl = "✓ 已开启 HDR → SDR 色调映射预览"
+							tmLbl = "已开启 HDR 转 SDR 预览"
 						}
 						m.Item(tmLbl).OnClick(func() { store.VideoToneMap.Update(func(v bool) bool { return !v }) })
 					}).Tooltip("切换片源动态范围 (SDR / HDR10 / HLG) 与 HDR 色调映射预览").Style(st)
@@ -342,7 +342,7 @@ func videoPreviewCard(store *app.Store) {
 						m.Item("补齐 4:3 (上下加黑边)").OnClick(func() { store.SetVideoLetterboxPreset(media.Letterbox4x3) })
 						m.Separator()
 						m.Item("手动调节上下黑边像素…").Subtitle("支持底部单独加宽放双语字幕").OnClick(func() { store.PadModalOpen.Set(true) })
-						m.Item("同步黑边后画布至脚本 PlayRes").OnClick(func() { store.SyncScriptToLetterboxedVideo() })
+						m.Item("让字幕匹配新画面").OnClick(func() { store.SyncScriptToLetterboxedVideo() })
 					}).Tooltip("窄画面视频上下补黑边至 16:9 / 16:10 / 4:3 或手动微调 (Ctrl+L)").Style(st)
 				})
 				mui.Dynamic(func() {
@@ -354,7 +354,7 @@ func videoPreviewCard(store *app.Store) {
 					}).Tooltip("画面缩放与平移控制（滚轮可直接缩放，Alt+拖动平移）").Style(StyleFlatBtn)
 				})
 				VSep()
-				mui.Switch(store.BDLiveLint, "安全框").Tooltip("实时叠加蓝光动作安全区与大金双窗框")
+				mui.Switch(store.BDLiveLint, "安全框").Tooltip("显示字幕安全区域")
 			})
 		})
 		HairlineH()
@@ -377,8 +377,8 @@ func videoPreviewCard(store *app.Store) {
 			s.Cursor(s.CursorPointer),
 			s.Overflow(s.Clip),
 		).ContextMenu(func(m *mui.Menu) {
-			m.Item("打开本地视频片源…").OnClick(func() { store.BrowseOpenVideo() })
-			m.Item("视频上下加黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
+			m.Item("打开视频…").OnClick(func() { store.BrowseOpenVideo() })
+			m.Item("视频黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
 			m.Separator()
 			m.Item("切换 HDR → SDR 色调映射预览").OnClick(func() { store.VideoToneMap.Update(func(v bool) bool { return !v }) })
 			m.Item("复位 100% 画面缩放与平移").Shortcut(mui.Cmd, mui.Key0).OnClick(func() { store.ResetVideoView() })
@@ -455,7 +455,7 @@ func videoPreviewCard(store *app.Store) {
 			s.Background(ColSidebar),
 			s.Cursor(s.CursorPointer),
 			s.Overflow(s.Clip),
-		).Tooltip("拖动或点击视频进度条可瞬时跳转全片任意位置")
+		).Tooltip("拖动跳转")
 		var scrubW float32 = 400
 		var scrubDragging bool
 		const scrubPad float32 = 16
@@ -597,14 +597,14 @@ func audioAndEditorCard(store *app.Store) {
 		PaneHeader("波形打轴", func() {
 			mui.Segmented(audioModeIdx, "混合", "波形", "语谱").Label("音频视图")
 			VSep()
-			mui.Button("−").Tooltip("缩小波形时间窗").Style(StyleFlatBtn).OnClick(func() { store.ZoomWaveform(0.5) })
+			mui.Button("−").Tooltip("缩小波形").Style(StyleFlatBtn).OnClick(func() { store.ZoomWaveform(0.5) })
 			mui.Button(func() string {
 				return fmt.Sprintf("%.0f×", store.WaveZoom.Get())
-			}).Tooltip("复位波形至 1× 全览").Style(StyleFlatBtn).OnClick(func() { store.ResetWaveformZoom() })
-			mui.Button("+").Tooltip("放大波形时间窗（精调长视频/卡拉OK音节）").Style(StyleFlatBtn).OnClick(func() { store.ZoomWaveform(2.0) })
+			}).Tooltip("重置缩放").Style(StyleFlatBtn).OnClick(func() { store.ResetWaveformZoom() })
+			mui.Button("+").Tooltip("放大波形").Style(StyleFlatBtn).OnClick(func() { store.ZoomWaveform(2.0) })
 			VSep()
-			mui.Switch(store.KaraokeMode, "K轴").Tooltip("开启卡拉OK可视化音节分界线，点击波形即可微调 \\k/\\kf 时长")
-			mui.Switch(store.OnnxSnap, "吸附").Tooltip("波形拖动自动吸附最近场景关键帧 (±180ms)")
+			mui.Switch(store.KaraokeMode, "音节").Tooltip("拖动分隔线调整音节时长")
+			mui.Switch(store.OnnxSnap, "吸附").Tooltip("拖动时吸附到附近的关键帧")
 		})
 
 		waveCanvas := mui.Box().Style(
@@ -837,7 +837,7 @@ func audioAndEditorCard(store *app.Store) {
 						col = ColWarning
 					}
 					mui.Box().Style(s.Background(col.Alpha(0.10)), s.Radius(999), s.PaddingX(8), s.PaddingY(2)).Children(func() {
-						mui.Textf("%d字 · %.1fs · %.1f CPS", charCnt, durSec, cps).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(col))
+						mui.Textf("%d字 · %.1fs · %.1f 字/秒", charCnt, durSec, cps).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(col))
 					})
 				})
 			})
@@ -846,37 +846,37 @@ func audioAndEditorCard(store *app.Store) {
 				mui.Button(`I`).Tooltip("插入斜体标签 {\\i1}").Style(StyleFlatBtn).OnClick(func() { store.InsertEditToken(`{\i1}`) })
 				mui.Button(`\N`).Tooltip("插入强制换行 \\N (Shift+Enter)").Style(StyleFlatBtn).OnClick(func() { store.InsertEditToken(`\N`) })
 				mui.PopoverMenuButton("标签", func(m *mui.Menu) {
-					m.Item("✨ 花字：霓虹柔光花字").OnClick(func() { store.ApplyASSTagPreset("fancy_neon") })
-					m.Item("✨ 花字：鎏金标题花字").OnClick(func() { store.ApplyASSTagPreset("fancy_gold") })
-					m.Item("✨ 花字：弹性弹出 / 综艺贴纸").OnClick(func() { store.ApplyASSTagPreset("fancy_variety") })
+					m.Item("霓虹柔光").OnClick(func() { store.ApplyASSTagPreset("fancy_neon") })
+					m.Item("鎏金标题").OnClick(func() { store.ApplyASSTagPreset("fancy_gold") })
+					m.Item("弹性弹出").OnClick(func() { store.ApplyASSTagPreset("fancy_variety") })
 					m.Separator()
-					m.Item("Mod：四角霓虹渐变 (\\1vc)").OnClick(func() { store.ApplyASSTagPreset("mod_vc_neon") })
-					m.Item("Mod：四点透视看板 (\\distort)").OnClick(func() { store.ApplyASSTagPreset("mod_distort_sign") })
-					m.Item("Mod：高频震动抖字 (\\jitter)").OnClick(func() { store.ApplyASSTagPreset("mod_jitter_shake") })
-					m.Item("Mod：贝塞尔曲线飞入 (\\moves4)").OnClick(func() { store.ApplyASSTagPreset("mod_moves4_bezier") })
+					m.Item("四角渐变").OnClick(func() { store.ApplyASSTagPreset("mod_vc_neon") })
+					m.Item("四点透视").OnClick(func() { store.ApplyASSTagPreset("mod_distort_sign") })
+					m.Item("文字抖动").OnClick(func() { store.ApplyASSTagPreset("mod_jitter_shake") })
+					m.Item("曲线飞入").OnClick(func() { store.ApplyASSTagPreset("mod_moves4_bezier") })
 					m.Separator()
-					m.Item("特效：屏幕字微柔化 (\\blur0.5)").OnClick(func() { store.ApplyASSTagPreset("fx_screen_soft") })
-					m.Item("特效：3D 透视看板 / 遮罩擦除").OnClick(func() { store.ApplyASSTagPreset("fx_3d_sign") })
+					m.Item("柔化屏幕文字").OnClick(func() { store.ApplyASSTagPreset("fx_screen_soft") })
+					m.Item("透视与遮罩").OnClick(func() { store.ApplyASSTagPreset("fx_3d_sign") })
 					m.Separator()
-					m.Item("双语：单行精排 (中白+外亮土黄)").OnClick(func() { store.ApplyASSTagPreset("tl_bilingual_inline") })
-					m.Item("译注：顶部【注】清晰注释").OnClick(func() { store.ApplyASSTagPreset("tl_top_note") })
+					m.Item("双语排版").OnClick(func() { store.ApplyASSTagPreset("tl_bilingual_inline") })
+					m.Item("顶部译注").OnClick(func() { store.ApplyASSTagPreset("tl_top_note") })
 					m.Separator()
-					m.Item("歌词：顶部淡入 (中文纯白)").OnClick(func() { store.ApplyASSTagPreset("lyrics_top_fade") })
-					m.Item("歌词：外语原词 (亮土黄 #F2C96B)").OnClick(func() { store.ApplyASSTagPreset("lyrics_foreign") })
+					m.Item("歌词淡入").OnClick(func() { store.ApplyASSTagPreset("lyrics_top_fade") })
+					m.Item("外语歌词").OnClick(func() { store.ApplyASSTagPreset("lyrics_foreign") })
 					m.Item("卡拉OK：平滑扫色 (\\kf)").OnClick(func() { store.ApplyASSTagPreset("karaoke_kf_smooth") })
 					m.Item("卡拉OK：逐字节拍 (\\k)").OnClick(func() { store.ApplyASSTagPreset("karaoke_k_step") })
 					m.Item("卡拉OK：描边点亮 (\\ko)").OnClick(func() { store.ApplyASSTagPreset("karaoke_ko_outline") })
 					m.Separator()
 					m.Item("中文对白去标点改空格").OnClick(func() { store.QuickDialoguePunctToSpace() })
-					m.Item("一键智能语义断句 (\\N)").OnClick(func() { store.QuickAutoBreakLines() })
-					m.Item("中英 / 双语自动对齐合并…").OnClick(func() { store.BilingualModalOpen.Set(true) })
-					m.Item("⭐ 选中多语种行设为自定义预览文本").OnClick(func() { store.AddSelectedLanguagesToCustomPreviewText() })
-				}).Tooltip("一键应用花字 / VSFilterMod / 特效 / 翻译 / 歌词 / 卡拉OK 标签与文本整理").Style(StyleFlatBtn)
+					m.Item("自动断句").OnClick(func() { store.QuickAutoBreakLines() })
+					m.Item("合并双语字幕…").OnClick(func() { store.BilingualModalOpen.Set(true) })
+					m.Item("用所选字幕预览").OnClick(func() { store.AddSelectedLanguagesToCustomPreviewText() })
+				}).Tooltip("插入特效或整理文字").Style(StyleFlatBtn)
 				mui.Button("注释").Tooltip("切换对白 / 注释行 (Ctrl+/)").Style(StyleFlatBtn).OnClick(func() { store.ToggleCommentSelected() })
 				mui.Button("切分").Tooltip("按播放指针拆分为两行 (Ctrl+B)").Style(StyleFlatBtn).OnClick(func() { store.SplitActiveAtPlayhead() })
 				mui.Button("复制").Tooltip("克隆当前行到下方 (Ctrl+D)").Style(StyleFlatBtn).OnClick(func() { store.DuplicateActiveEvent() })
 				VSep()
-				mui.Button("确认下一行").Tooltip("保存当前行并跳转下一行 (Ctrl+Enter)").Style(StyleAccentBtn).OnClick(func() { store.CommitAndNextLine() })
+				mui.Button("确认并继续").Tooltip("确认并编辑下一行  Ctrl+Enter").Style(StyleAccentBtn).OnClick(func() { store.CommitAndNextLine() })
 			})
 		})
 		HairlineH()
@@ -945,7 +945,7 @@ func audioAndEditorCard(store *app.Store) {
 		})
 
 		mui.TextArea(store.EditText).
-			Placeholder("在此直接输入字幕内容（实时同步画面预览，Shift+Enter 换行，Ctrl+Enter 确认并跳下一行）").
+			Placeholder("输入字幕，Shift+Enter 换行").
 			OnFocusLeave(func() { store.FlushActiveEdit() }).
 			Style(
 				s.Width(s.Fill),
@@ -997,7 +997,7 @@ func subtitleGridCard(store *app.Store) {
 		}
 		var ids []uint64
 		for _, row := range store.Rows.Peek() {
-			if strings.Contains(strings.ToLower(row.RawText), q) ||
+			if strings.Contains(strings.ToLower(row.RawText), q) || strings.Contains(strings.ToLower(ass.StripTags(row.RawText)), q) ||
 				strings.Contains(strings.ToLower(row.Actor), q) ||
 				strings.Contains(strings.ToLower(row.Style), q) {
 				ids = append(ids, row.ID)
@@ -1026,7 +1026,7 @@ func subtitleGridCard(store *app.Store) {
 
 	mui.Column().Style(StylePane).Children(func() {
 		PaneHeader("字幕列表", func() {
-			mui.Segmented(filterIdx, "全部", "对白", "特效", "告警").Label("字幕筛选")
+			mui.Segmented(filterIdx, "全部", "对白", "特效", "待检查").Label("字幕筛选")
 			VSep()
 			mui.Button("+ 新行").Tooltip("在当前行后新建一条字幕 (Ctrl+N)").Style(StyleGhostBtn).OnClick(func() {
 				store.InsertNewLineAfterActive()
@@ -1034,7 +1034,7 @@ func subtitleGridCard(store *app.Store) {
 			mui.Button("查找").Tooltip("打开快捷查找栏 (Ctrl+F)").Style(StyleFlatBtn).OnClick(func() {
 				store.InlineFindOpen.Update(func(v bool) bool { return !v })
 			})
-			mui.Button("替换").Tooltip("打开正则作用域查找替换 (Ctrl+H)").Style(StyleFlatBtn).OnClick(func() {
+			mui.Button("替换").Tooltip("查找和替换  Ctrl+H").Style(StyleFlatBtn).OnClick(func() {
 				store.FindModalOpen.Set(true)
 			})
 			mui.Button("样式").Tooltip("ASS 样式与颜色管理器").Style(StyleFlatBtn).OnClick(func() {
@@ -1046,7 +1046,8 @@ func subtitleGridCard(store *app.Store) {
 				store.ScriptModalOpen.Set(true)
 			})
 			VSep()
-			mui.Switch(store.ShowTracks, "多轨").Tooltip("切换为 Premiere 风格多轨 NLE 时间轴（支持拖主体平移 / 拖边缘裁剪）")
+			mui.Switch(store.ShowTags, "显示标签").Tooltip("显示字幕中的 ASS 标签")
+			mui.Switch(store.ShowTracks, "多轨").Tooltip("拖动字幕调整时间，拖动两端调整时长")
 		})
 
 		// Native MyGo inline FindBar (Ctrl+F, Safari/VS Code UX with Enter / Shift+Enter navigation!)
@@ -1059,7 +1060,7 @@ func subtitleGridCard(store *app.Store) {
 					{ID: "idx", Title: "#", Width: 44, Align: s.Center, Fixed: true, Sortable: true},
 					{ID: "start", Title: "开始", Width: 96, Sortable: true},
 					{ID: "end", Title: "结束", Width: 96, Sortable: true},
-					{ID: "cps", Title: "CPS", Width: 58, Align: s.Center, Sortable: true},
+					{ID: "cps", Title: "字/秒", Width: 58, Align: s.Center, Sortable: true},
 					{ID: "style", Title: "样式", Width: 104, Sortable: true},
 					{ID: "actor", Title: "角色", Width: 92, Sortable: true},
 					{ID: "status", Title: "状态", Width: 108, Sortable: true},
@@ -1109,7 +1110,16 @@ func subtitleGridCard(store *app.Store) {
 						if row.IsComment {
 							textCol = ColTextMuted
 						}
-						mui.Text(row.RawText).Style(s.FontSize(13), s.TextColor(textCol))
+						mui.Text(func() string {
+							if store.ShowTags.Get() || row.IsFoldHeader {
+								return row.RawText
+							}
+							text := strings.ReplaceAll(ass.StripTags(row.RawText), "\n", "  /  ")
+							if strings.TrimSpace(text) == "" && row.RawText != "" {
+								return row.RawText
+							}
+							return text
+						}).Style(s.FontSize(13), s.TextColor(textCol))
 					}
 				}).
 					RowHeight(34).
@@ -1122,7 +1132,8 @@ func subtitleGridCard(store *app.Store) {
 						store.TogglePlayback()
 					}).
 					ContextMenu(func(m *mui.Menu) {
-						m.Item("播放 / 试听本行").Shortcut(0, mui.KeySpace).OnClick(func() { store.TogglePlayback() })
+						m.Item("播放或暂停").Shortcut(0, mui.KeySpace).OnClick(func() { store.TogglePlayback() })
+						m.Item("试听本行").Disabled(store.Audio == nil).OnClick(func() { store.AuditionSnippet("line") })
 						m.Item("按指针切分行").Shortcut(mui.Cmd, mui.KeyB).OnClick(func() { store.SplitActiveAtPlayhead() })
 						m.Item("复制当前行").Shortcut(mui.Cmd, mui.KeyD).OnClick(func() { store.DuplicateActiveEvent() })
 						m.Item("合并选中多行").OnClick(func() { store.JoinSelectedLines(false) })
@@ -1132,7 +1143,7 @@ func subtitleGridCard(store *app.Store) {
 						m.Item("批量时间偏移").Shortcut(mui.Cmd, mui.KeyI).OnClick(func() { store.ShiftModalOpen.Set(true) })
 						m.Item("打开翻译助手").OnClick(func() { store.OpenTranslationAssistant() })
 						m.Separator()
-						m.Item("应用 Blur & Glow 柔光").OnClick(func() { store.ApplyNativeFX("glow") })
+						m.Item("添加柔光").OnClick(func() { store.ApplyNativeFX("glow") })
 						m.Item("删除选中行").Danger().OnClick(func() { store.DeleteSelectedEvents() })
 					}).
 					Style(s.Width(s.Fill), s.Grow(1), s.BorderWidth(0), s.Radius(0))

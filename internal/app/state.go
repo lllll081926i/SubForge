@@ -52,17 +52,22 @@ type EventRow struct {
 
 // Store holds the complete reactive state of a SubForge studio window.
 type Store struct {
-	Quit           func()
-	mu             sync.Mutex
-	savedRevision  uint64
-	reportRevision uint64
-	reportOptions  pgs.EncodeOptions
-	reportMode     ass.FilterEngineMode
-	playbackDoc    *ass.Document
-	ConfirmChange  func() bool
-	closing        chan struct{}
-	asrCancel      context.CancelFunc
-	mediaEpoch     uint64
+	Quit               func()
+	ChooseExportFolder func()
+	Minimize           func()
+	ToggleMaximize     func()
+	Maximized          *ui.Signal[bool]
+	HasAudio           *ui.Signal[bool]
+	mu                 sync.Mutex
+	savedRevision      uint64
+	reportRevision     uint64
+	reportOptions      pgs.EncodeOptions
+	reportMode         ass.FilterEngineMode
+	playbackDoc        *ass.Document
+	ConfirmChange      func() bool
+	closing            chan struct{}
+	asrCancel          context.CancelFunc
+	mediaEpoch         uint64
 
 	Doc       *ass.Document
 	History   *ass.History
@@ -137,8 +142,8 @@ type Store struct {
 
 	// Aegisub Powerhouse Modals (Shift Times Ctrl+I, TPP, Select Lines, Translation Assistant)
 	ShiftModalOpen     *ui.Signal[bool]
-	ShiftDeltaMS       *ui.Signal[string]
-	ShiftDeltaFrames   *ui.Signal[string]
+	ShiftAmount        *ui.Signal[string]
+	ShiftUnit          *ui.Signal[int]
 	ShiftBackward      *ui.Signal[bool]
 	ShiftSelMode       *ui.Signal[string] // "all" | "selected" | "selection_onward"
 	ShiftBoundMode     *ui.Signal[string] // "both" | "start_only" | "end_only"
@@ -225,6 +230,7 @@ type Store struct {
 	CurrentMS       *ui.Signal[int64]
 	FilterMode      *ui.Signal[string] // "all" | "dialogue" | "fx" | "warn"
 	ShowTracks      *ui.Signal[bool]
+	ShowTags        *ui.Signal[bool]
 	AudioViewMode   *ui.Signal[string] // "hybrid" | "wave" | "spec"
 	WaveZoom        *ui.Signal[float64]
 	KaraokeMode     *ui.Signal[bool]
@@ -383,6 +389,8 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		VideoBitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
 		SubBitmap:   ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 640, 360))),
 
+		Maximized:          ui.NewSignal(false),
+		HasAudio:           ui.NewSignal(false),
 		ActiveTab:          ui.NewSignal(0),
 		Layout:             NewLayoutSignals(filepath.Join(dataDir, "layout.json")),
 		CommandState:       command.NewState(),
@@ -390,7 +398,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		HelpModalOpen:      ui.NewSignal(false),
 		FXPanelTab:         ui.NewSignal(2),
 		BDLiveLint:         ui.NewSignal(false),
-		ToastText:          ui.NewSignal("演示工程 · 拖入视频或字幕开始制作"),
+		ToastText:          ui.NewSignal("示例字幕 · 拖入视频或字幕即可开始"),
 		ProjectTitle:       ui.NewSignal("星海 · 示例.ass"),
 		ActiveFilePath:     ui.NewSignal(""),
 		IsDirty:            ui.NewSignal(false),
@@ -438,7 +446,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		IOModalOpen:       ui.NewSignal(false),
 		IOActiveMode:      ui.NewSignal(0),
 		IOImportPath:      ui.NewSignal(""),
-		IOExportPath:      ui.NewSignal("exports/EP01_BD_Remux_16x9.srt"),
+		IOExportPath:      ui.NewSignal(""),
 		IOPasteText:       ui.NewSignal(""),
 		IOTargetFmt:       ui.NewSignal(1), // Default quick convert to canonical 16:9 SRT
 		IOKeepHTML:        ui.NewSignal(true),
@@ -460,11 +468,11 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		BatchStyleZHJa:    ui.NewSignal(false),
 		BatchStyleZHOnly:  ui.NewSignal(false),
 		BatchIncludeTC:    ui.NewSignal(false),
-		BatchLastSummary:  ui.NewSignal("勾选目标格式、分辨率与样式后一键生成；SRT 将始终按标准 16:9 比例规范输出"),
+		BatchLastSummary:  ui.NewSignal("选择要保存的字幕版本"),
 
 		ShiftModalOpen:     ui.NewSignal(false),
-		ShiftDeltaMS:       ui.NewSignal("500"),
-		ShiftDeltaFrames:   ui.NewSignal("0"),
+		ShiftAmount:        ui.NewSignal("500"),
+		ShiftUnit:          ui.NewSignal(0),
 		ShiftBackward:      ui.NewSignal(false),
 		ShiftSelMode:       ui.NewSignal("all"),
 		ShiftBoundMode:     ui.NewSignal("both"),
@@ -520,6 +528,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		CurrentMS:       ui.NewSignal(doc.Events[0].StartMS + 400),
 		FilterMode:      ui.NewSignal("all"),
 		ShowTracks:      ui.NewSignal(false),
+		ShowTags:        ui.NewSignal(false),
 		AudioViewMode:   ui.NewSignal("hybrid"),
 		WaveZoom:        ui.NewSignal(2.0),
 		KaraokeMode:     ui.NewSignal(false),
@@ -595,7 +604,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		SUPSplitCurtain:   ui.NewSignal(50.0),
 		SUPAutoFixed:      ui.NewSignal(false),
 		SUPReport:         ui.NewSignal[*pgs.VerifyReport](nil),
-		SUPInspectSummary: ui.NewSignal("拖入外部 .sup 文件即可逆向解析大金合规性与双窗分布"),
+		SUPInspectSummary: ui.NewSignal("拖入 SUP 文件即可检查其他字幕"),
 
 		LuaSelectedIdx: ui.NewSignal(0),
 		LuaBlurParam:   ui.NewSignal(2.5),
@@ -612,7 +621,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		ASRKaraoke:  ui.NewSignal(false),
 
 		ASRProgress: ui.NewSignal(0.0),
-		ASRStage:    ui.NewSignal("就绪 · 打开含音轨的视频后开始识别"),
+		ASRStage:    ui.NewSignal("选择带有对白的视频"),
 		ASRSegments: ui.NewSignalFunc([]asr.TranscriptSegment(nil), func(_, _ []asr.TranscriptSegment) bool { return false }),
 		ASRRunning:  ui.NewSignal(false),
 
@@ -622,7 +631,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 
 		MCPAddr:     ui.NewSignal("127.0.0.1:7410"),
 		MCPEnabled:  ui.NewSignal(false),
-		MCPStatus:   ui.NewSignal("AI-Native MCP 就绪 · 暴露 27 项字幕/多规格导出/双语/简繁/字体/FX/大金过水工具"),
+		MCPStatus:   ui.NewSignal("未连接"),
 		MCPAuditLog: ui.NewSignalFunc([]string(nil), func(_, _ []string) bool { return false }),
 		Autosave:    ass.NewAutosaveManager(filepath.Join(dataDir, "autosave"), 12),
 	}
@@ -733,7 +742,7 @@ func (s *Store) RefreshDerived() {
 		if ev.IsComment {
 			status = "注释"
 		} else if hasBD {
-			status = "大金超标"
+			status = "母版超限"
 		} else if hasQC {
 			status = qcStatusLabel(issueByID[ev.ID].Code)
 		}
@@ -994,7 +1003,7 @@ func (s *Store) Undo() {
 		s.reconcileSelectionAfterHistory()
 		s.RefreshDerived()
 		s.RefreshVideoFrame()
-		s.Notify("已撤销: " + label)
+		s.Notify("已撤销 · " + label)
 	}
 }
 
@@ -1003,37 +1012,46 @@ func (s *Store) Redo() {
 		s.reconcileSelectionAfterHistory()
 		s.RefreshDerived()
 		s.RefreshVideoFrame()
-		s.Notify("已重做: " + label)
+		s.Notify("已重做 · " + label)
 	}
 }
 
-// AuditionSnippet plays classic Aegisub Q/W/E/R audio previews via mygo/audio (zero-CGO WASAPI).
+func auditionRange(mode string, start, end int64) (int64, int64) {
+	switch mode {
+	case "Q":
+		return max(0, start-500), start
+	case "W":
+		return start, min(end, start+500)
+	case "E":
+		return max(start, end-500), end
+	case "R":
+		return end, end + 500
+	default:
+		return start, end
+	}
+}
+
 func (s *Store) AuditionSnippet(mode string) {
 	_, ev := s.Doc.FindEventByID(s.SelectedID.Peek())
 	if ev == nil || s.Audio == nil {
 		return
 	}
-	var t0, t1 int64
-	switch mode {
-	case "Q":
-		t0, t1 = max(0, ev.StartMS-500), ev.StartMS
-	case "W":
-		t0, t1 = ev.EndMS, ev.EndMS+500
-	case "E":
-		t0, t1 = ev.StartMS, min(ev.EndMS, ev.StartMS+500)
-	default: // "R"
-		t0, t1 = ev.StartMS, ev.EndMS
+	t0, t1 := auditionRange(mode, ev.StartMS, ev.EndMS)
+	s.Listen(t0, t1)
+}
+
+func (s *Store) Listen(t0, t1 int64) {
+	if s.Audio == nil || t1 <= t0 {
+		return
 	}
+	s.StopPlayback()
 	s.mu.Lock()
-	if s.activeAudioPlayer != nil {
-		s.activeAudioPlayer.Close()
-	}
 	dec := media.NewSegmentPCMDecoder(s.Audio, t0, t1)
 	pl := audio.NewPlayer(dec)
 	s.activeAudioPlayer = pl
 	s.mu.Unlock()
 	pl.Play()
-	s.Notify(fmt.Sprintf("试听 [%s] %s → %s", mode, ass.FormatTimestamp(t0), ass.FormatTimestamp(t1)))
+	s.Notify(fmt.Sprintf("试听 %s – %s", ass.FormatTimestamp(t0), ass.FormatTimestamp(t1)))
 }
 
 // ApplyNativeFX applies the live FX Inspector settings to all selected subtitle lines.
@@ -1043,6 +1061,21 @@ func (s *Store) ApplyNativeFX(kind string) {
 		return
 	}
 	s.FlushActiveEdit()
+	if kind == "fonts" {
+		usages := fx.AnalyzeFonts(s.Doc)
+		missing := 0
+		missingGlyphs := 0
+		totalGlyphs := 0
+		for _, u := range usages {
+			totalGlyphs += u.UniqueGlyphs
+			missingGlyphs += len(u.MissingGlyphs)
+			if u.Missing {
+				missing++
+			}
+		}
+		s.Notify(fmt.Sprintf("%d 个字体，%d 个字符 · 缺少 %d 个字体和 %d 个字形", len(usages), totalGlyphs, missing, missingGlyphs))
+		return
+	}
 	id := s.SelectedID.Peek()
 	sel := s.ActiveTargetIDs()
 	var msg string
@@ -1050,13 +1083,13 @@ func (s *Store) ApplyNativeFX(kind string) {
 		switch kind {
 		case "glow":
 			n := fx.ApplyBlurAndGlow(d, sel, s.FXBlur.Peek(), s.FXBorder.Peek()+1.5, "#38BDF8")
-			msg = fmt.Sprintf("Blur & Glow 完成：生成 %d 组外发光分层", n)
+			msg = fmt.Sprintf("已为 %d 组字幕添加柔光", n)
 		case "colorize":
 			n := fx.ApplyColorizeGradient(d, sel, "#F8FAFC", "#38BDF8")
-			msg = fmt.Sprintf("Colorize 完成：已对 %d 行生成逐字渐变", n)
+			msg = fmt.Sprintf("已为 %d 行添加渐变", n)
 		case "fade":
 			n := fx.ApplyFadeWorks(d, sel, int(s.FXFadeIn.Peek()), int(s.FXFadeOut.Peek()))
-			msg = fmt.Sprintf("FadeWorks 完成：已应用 \\fad(%d,%d) 至 %d 行", int(s.FXFadeIn.Peek()), int(s.FXFadeOut.Peek()), n)
+			msg = fmt.Sprintf("淡入 %d 毫秒，淡出 %d 毫秒 · 共 %d 行", int(s.FXFadeIn.Peek()), int(s.FXFadeOut.Peek()), n)
 		case "hydra":
 			n := fx.ApplyHYDRA(d, sel, map[string]string{
 				"pos":  fmt.Sprintf("(%.0f,%.0f)", s.TSPosX.Peek(), s.TSPosY.Peek()),
@@ -1065,47 +1098,34 @@ func (s *Store) ApplyNativeFX(kind string) {
 				"blur": fmt.Sprintf("%.1f", s.FXBlur.Peek()),
 				"frz":  fmt.Sprintf("%.0f", s.FXRotateZ.Peek()),
 			})
-			msg = fmt.Sprintf("HYDRA 批量标签已写入 %d 行", n)
+			msg = fmt.Sprintf("已调整 %d 行的样式", n)
 		case "fbf":
 			n := fx.BakeFBF(d, sel, s.Video.Meta().FPS())
-			msg = fmt.Sprintf("FBF-ifier 完成：已将 %d 行烘焙为逐帧静态行", n)
+			msg = fmt.Sprintf("已将 %d 行转为逐帧字幕", n)
 		case "cleanup":
 			n := fx.ScriptCleanup(d)
-			msg = fmt.Sprintf("ScriptCleanup 完成：清理 %d 处冗余标签/空行", n)
+			msg = fmt.Sprintf("已清理 %d 处标签或空行", n)
 		case "centertimes":
 			n := fx.CenterTimes(d, s.Video.Meta().FPS())
-			msg = fmt.Sprintf("Center Times 完成：已居中校准 %d 行帧时间戳", n)
+			msg = fmt.Sprintf("已将 %d 行对齐到帧中点", n)
 		case "snapkf":
 			n := fx.SnapToKeyframes(d, s.Video.Meta().KeyframesMS, 250)
-			msg = fmt.Sprintf("ShiftCut 关键帧吸附完成：对齐 %d 处边界", n)
-		case "fonts":
-			usages := fx.AnalyzeFonts(d)
-			missing := 0
-			missingGlyphs := 0
-			totalGlyphs := 0
-			for _, u := range usages {
-				totalGlyphs += u.UniqueGlyphs
-				missingGlyphs += len(u.MissingGlyphs)
-				if u.Missing {
-					missing++
-				}
-			}
-			msg = fmt.Sprintf("SFNT 字体深度体检：%d 字体族 / %d 独立字形 / %d 缺字体 / %d 缺字形(豆腐块)", len(usages), totalGlyphs, missing, missingGlyphs)
+			msg = fmt.Sprintf("已将 %d 处起止时间对齐到关键帧", n)
 		case "typewriter":
 			n := fx.ApplyTypewriter(d, sel, 55)
 			msg = fmt.Sprintf("打字机逐字显现已应用至 %d 行", n)
 		case "rgb_glitch":
 			n := fx.ApplyRGBGlitch(d, sel, 4.5)
-			msg = fmt.Sprintf("RGB 故障分色完成：生成 %d 组 3 层色差分离", n)
+			msg = fmt.Sprintf("已为 %d 组字幕添加色彩分离", n)
 		case "neon_pulse":
 			n := fx.ApplyNeonPulse(d, sel, "#38BDF8")
-			msg = fmt.Sprintf("霓虹呼吸光效完成：生成 %d 组动态 \\t(\\blur) 光晕", n)
+			msg = fmt.Sprintf("已生成 %d 组呼吸光效", n)
 		case "clip_wipe":
 			n := fx.ApplyClipWipe(d, sel, 450)
 			msg = fmt.Sprintf("矢量 \\clip 卷帘擦除已应用至 %d 行", n)
 		case "karaoke_sparkle":
 			n := fx.ApplyKaraokeSparkleFX(d, sel, "#38BDF8")
-			msg = fmt.Sprintf("卡拉OK粒子星光完成：生成 %d 枚 \\p1 矢量星芒", n)
+			msg = fmt.Sprintf("已生成 %d 颗星光", n)
 		case "split_bilingual":
 			n := fx.SplitBilingual(d, sel, "Default", "Secondary_Sub")
 			msg = fmt.Sprintf("双语自动拆轨完成：已拆分 %d 行双语字幕", n)
@@ -1148,7 +1168,7 @@ func (s *Store) setMasteringReport(sets []pgs.DisplaySet, rep *pgs.VerifyReport,
 	s.reportOptions = opt
 	s.reportMode = s.Renderer.FilterMode()
 	s.SUPDisplaySets = sets
-	s.SUPInspectSummary.Set("拖入外部 .sup 文件可独立检查母版")
+	s.SUPInspectSummary.Set("拖入 SUP 文件即可检查其他字幕")
 	s.SUPReport.Set(rep)
 	s.SUPAutoFixed.Set(opt.AutoFix && rep != nil && rep.Passed)
 }
@@ -1169,15 +1189,15 @@ func (s *Store) RunScenaristCheck(autoFix bool) {
 	opt := s.CurrentPGOptions(autoFix)
 	sets, rep, err := pgs.EncodeDocument(s.Doc, s.Renderer, pgs.FastGoQuantizer{}, opt)
 	if err != nil {
-		s.Notify("大金校验失败: " + err.Error())
+		s.Notify("无法检查母版 · " + err.Error())
 		return
 	}
 	s.setMasteringReport(sets, rep, opt)
 	s.RefreshDerived()
 	if rep.Passed {
-		s.Notify(fmt.Sprintf("✓ 虚拟大金体检 PASS：%d DisplaySets，峰值 %d kbps，可直接导出 PES+MUI / SUP", rep.DisplaySetCount, rep.PeakBitrateKbps))
+		s.Notify(fmt.Sprintf("检查通过 · %d 次画面更新，峰值 %d kbps", rep.DisplaySetCount, rep.PeakBitrateKbps))
 	} else {
-		s.Notify(fmt.Sprintf("⚠️ 检出 %d 项大金合规告警（峰值 %d kbps），可点击「一键智能过水降级」", len(rep.Issues), rep.PeakBitrateKbps))
+		s.Notify(fmt.Sprintf("有 %d 项待处理 · 峰值 %d kbps", len(rep.Issues), rep.PeakBitrateKbps))
 	}
 }
 
@@ -1224,8 +1244,7 @@ func (s *Store) RunLocalASR() {
 	s.asrCancel = cancel
 	s.ASRRunning.Set(true)
 	s.ASRProgress.Set(0)
-	s.ASRSegments.Set(nil)
-	s.ASRStage.Set("正在分析音轨")
+	s.ASRStage.Set("正在分析音轨…")
 	doc := s.Doc
 	opt := asr.TranscribeOptions{ModelID: s.ASRModelID.Peek(), Device: asr.DeviceCPU, EnableVAD: s.ASRVAD.Peek(), EnableDiarize: s.ASRDiarize.Peek(), WordTimestamps: s.ASRKaraoke.Peek(), Prompt: s.ASRContextPrompt.Peek(), LocalEndpoint: strings.TrimSpace(s.ASRLocalEndpoint.Peek()), TargetStyle: "ASR_Track"}
 	active := func() bool { return ctx.Err() == nil && s.Doc == doc && s.Audio == track }
@@ -1250,8 +1269,13 @@ func (s *Store) RunLocalASR() {
 				s.Notify(err.Error())
 				return
 			}
+			s.ASRProgress.Set(1)
+			if len(segs) == 0 {
+				s.ASRStage.Set("没有听到清晰的对白")
+				return
+			}
 			s.ASRSegments.Set(segs)
-			s.Notify(fmt.Sprintf("识别完成 · %d 段", len(segs)))
+			s.ASRStage.Set(fmt.Sprintf("转写完成，共 %d 段", len(segs)))
 		})
 	}()
 }
@@ -1296,11 +1320,13 @@ func (s *Store) CommitASRToDocument() int {
 		return nil
 	})
 	s.ASRSegments.Set(nil)
+	s.ASRProgress.Set(0)
+	s.ASRStage.Set("可以开始转写")
 	s.SelectedSet.Replace(newEvents[0].ID)
 	s.SelectEvent(newEvents[0].ID)
 	s.RefreshDerived()
 	s.ActiveTab.Set(0)
-	s.Notify(fmt.Sprintf("✓ 已写入 %d 条 ASR 字幕至独立轨道 ASR_Track", len(newEvents)))
+	s.Notify(fmt.Sprintf("已添加 %d 条字幕", len(newEvents)))
 	return len(newEvents)
 }
 
@@ -1335,66 +1361,82 @@ func (s *Store) RunLuaMacro() {
 
 func (s *Store) CommandItems() []command.Item {
 	return []command.Item{
-		{ID: "tab:timing", Title: "切换至：1. 打轴工作台 (Timing Studio)", Detail: "视频帧 + 波形/语谱图 + 虚拟化字幕表", Keywords: "timing 轴 波形"},
-		{ID: "tab:typeset", Title: "切换至：2. 排版与原生 FX 工坊", Detail: "四角透视 + 矢量蒙版 + 吸管取色 + 一键特效", Keywords: "typeset fx 特效 排版 吸管"},
-		{ID: "tab:mastering", Title: "切换至：3. 大金 SUP 母版工坊", Detail: "Scenarist BD/UHD 校验 + PES+MUI / SUP 导出", Keywords: "sup pgs 大金 scenarist 过水"},
-		{ID: "tab:asr", Title: "切换至：4. 本地 ASR 转写与 AI 枢纽", Detail: "离线语音识别与 MCP 协作", Keywords: "asr ai qwen whisper 语音 mcp"},
-		{ID: "file:open_video", Title: "打开本地视频片源…", Detail: "弹出系统文件选择框加载 MKV / MP4 / M2TS 原生硬件解码", Keywords: "open video 打开 视频 片源"},
-		{ID: "file:open_sub", Title: "打开本地字幕文件…", Detail: "弹出系统文件选择框导入 ASS / SRT / VTT / LRC / SUP", Keywords: "open subtitle 打开 字幕 导入"},
-		{ID: "modal:batch_export", Title: "一键多格式/多分辨率/多样式批量导出 (Ctrl+Shift+E)", Detail: "720p / 1080p / 4K · ASS / SUP / 恒定16:9 SRT · SDR/HDR10 · 简/繁", Keywords: "batch export 批量 导出 720p 1080p 4k srt sup"},
-		{ID: "modal:video_pad", Title: "视频上下加黑边 (16:9 / 16:10 / 4:3 / 手动微调 · Ctrl+L)", Detail: "为 2.39:1 等窄画面片源补齐上下黑边，让字幕稳落黑边区", Keywords: "letterbox pad black bar 黑边 16:9 16:10 比例 窄视频"},
-		{ID: "pgs:export_sup", Title: "直接导出 Blu-ray .sup 字幕… (Ctrl+Shift+S)", Detail: "弹出保存对话框 · 内置 TrueType 渲染 + 大金过水自动校验", Keywords: "sup pgs 导出 蓝光 图形字幕"},
-		{ID: "zh:s2t", Title: "🈶 简体 → 繁体中文转换", Detail: "内置两岸词表转换 · 自动保护所有 ASS {...} 特效标签", Keywords: "s2t 简体 繁体 转换 繁化"},
-		{ID: "zh:t2s", Title: "🈶 繁体 → 简体中文转换", Detail: "内置两岸词表转换 · 自动保护所有 ASS {...} 特效标签", Keywords: "t2s 繁体 简体 转换 简化"},
-		{ID: "fx:collect_fonts", Title: "收集并打包工程字体 (Font Collector)", Detail: "导出真实 TTF/OTF/TTC 字体包与 fonts_manifest.txt 至 exports/fonts_pack", Keywords: "font collector 字体 打包 收集"},
-		{ID: "modal:bilingual", Title: "中英/双语自动识别、自动对齐与合并", Detail: "导入/粘贴第二语种或自动合并当前工程 · 自动补偿漂移 · 1:N 匹配", Keywords: "bilingual merge align 双语 合并 对齐 中英 中日"},
-		{ID: "modal:polish", Title: "智能断句、中文对话去标点与字幕圈实用小工具", Detail: "逗号句号改空格 · 盘古之白 · 去除 SDH · 双人破折号 · 智能语义折行/拆条", Keywords: "polish punct break 断句 标点 空格 sdh 盘古"},
-		{ID: "polish:punct_space", Title: "一键中文对白去标点改空格", Detail: "行中逗号/句号改空格、去行尾句号，自动保护时间/小数与问号叹号", Keywords: "punct space 标点 空格 逗号 句号"},
-		{ID: "polish:autobreak", Title: "一键智能语义自动断句 (\\N)", Detail: "按中文 16 字 / 英文 42 字符智能平衡断行，不劈裂英文词", Keywords: "break wrap 断句 断行 折行"},
-		{ID: "tpl:capture", Title: "⭐ 将当前选中多语种行保存为自定义模板", Detail: "自动识别中文/外语并保存标签与多语种预览文本", Keywords: "custom template 自定义 模板 语种"},
-		{ID: "tpl:add_lang_preview", Title: "将当前选中不同语种添加为自定义预览文本", Detail: "免应用预览区立刻改用你选中的真实多语种台词", Keywords: "custom text preview 预览 文本 语种"},
-		{ID: "range:hdr10", Title: "一键制作 HDR10 字幕 (203nit 压暗护眼 · BT.2020)", Detail: "所有样式与行内色标无损校准至 72% 亮度并同步 TV.2020", Keywords: "hdr hdr10 pq bt2020 压暗"},
-		{ID: "range:sdr", Title: "一键提亮还原 SDR 字幕 (100% 纯白 · BT.709)", Detail: "适配 HDR 字幕提亮回 SDR 纯白微描边与亮土黄外语", Keywords: "sdr bt709 提亮 还原"},
-		{ID: "range:dual", Title: "一键导出 HDR + SDR 双版本 ASS 字幕", Detail: "同时生成 _SDR_BT709.ass 与 _HDR_BT2020.ass 至 exports/", Keywords: "dual 双版 hdr sdr export 导出"},
-		{ID: "preset:zh_en", Title: "套用「上中下英」双语样式预设", Detail: "主中文纯白微描边居上 · 英文亮土黄 #F2C96B 居下 · 含花字/歌词/卡拉OK样式", Keywords: "上中下英 双语 preset 样式"},
-		{ID: "preset:zh_ja", Title: "套用「上中下日」双语样式预设", Detail: "主中文纯白微描边居上 · 日文亮土黄 #F2C96B 居下 · 适配番剧日影", Keywords: "上中下日 双语 preset 样式"},
-		{ID: "preset:en_zh", Title: "套用「上英下中」双语样式预设", Detail: "英文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上英下中 双语 preset"},
-		{ID: "preset:ja_zh", Title: "套用「上日下中」双语样式预设", Detail: "日文亮土黄居上 · 主中文纯白微描边居下", Keywords: "上日下中 双语 preset"},
-		{ID: "fansub:autofix", Title: "字幕圈规范一键体检修复", Detail: "修复 ScaledBorderAndShadow / YCbCr / \\fad 超时 / 软换行 / 括号异常", Keywords: "lint fix 规范 修复 体检"},
-		{ID: "mod:transpile", Title: "将 VSFilterMod 扩展标签转译为标准 libass 兼容", Detail: "展开 \\fsc→\\fscx\\fscy · 转换 \\1vc/\\moves4 以兼容 mpv/VLC", Keywords: "vsfiltermod mod libass 转译 兼容"},
-		{ID: "modal:io", Title: "字幕导入 / 导出与格式互转 (ASS ↔ SRT / VTT / LRC / TXT)", Detail: "自动识别 UTF-8/UTF-16 编码 · 支持粘贴转换与双语合并", Keywords: "import export convert ass srt vtt lrc 导入 导出 互转 转换"},
-		{ID: "edit:sort", Title: "按时间顺序重排全部字幕行", Detail: "按开始时间升序排列，避免播放器乱序闪烁", Keywords: "sort order 排序 时间"},
-		{ID: "modal:layout", Title: "界面布局定制 (切换预设 / 互换左右上下 / 隐藏面板)", Detail: "支持鼠标自由拖拽分隔线，自动保存个人布局习惯", Keywords: "layout 布局 拖拽 面板 习惯"},
-		{ID: "modal:shift", Title: "⏱ 批量偏移时间轴 (Shift Times · Ctrl+I)", Detail: "按毫秒或帧数偏移 · 仅起点/终点/全部 · 选中行之后", Keywords: "shift 偏移 时间 帧"},
-		{ID: "modal:tpp", Title: "Aegisub 时间轴后处理 (TPP: 前导/后延/桥接/关键帧)", Detail: "经典字幕组四步打轴收尾管线", Keywords: "tpp post processor 后处理 前导 关键帧"},
-		{ID: "modal:select", Title: "按条件批量选行 (Select Lines: 正则/时长/CPS)", Detail: "快速筛选闪现行、超速 CPS 行、指定样式或注释行", Keywords: "select 选行 筛选 正则 cps"},
-		{ID: "modal:trans", Title: "打开翻译助手 (Translation Assistant)", Detail: "逐行原文对照 · 保留特效标签 · 自动跳下一行", Keywords: "translate 翻译 助手 双语"},
-		{ID: "edit:join", Title: "合并当前多选字幕行 (Join Concatenate)", Detail: "用 \\N 合并所选多行并取起止并集", Keywords: "join merge 合并"},
-		{ID: "modal:style", Title: "打开 ASS 样式管理器 (Style Manager)", Detail: "字号/描边/阴影/BorderStyle=4/九宫格对齐", Keywords: "style 样式 字体 颜色"},
-		{ID: "modal:find", Title: "打开正则查找与作用域替换 (Ctrl+F)", Detail: "仅正文(保护标签) / 仅标签 / 全部", Keywords: "find replace 查找 替换 正则"},
-		{ID: "modal:script", Title: "脚本属性 (PlayRes/LayoutRes/色彩矩阵) & 两点线性对轴", Detail: "同步片源分辨率/矩阵 + PAL 比例拉伸对轴", Keywords: "script playres layoutres matrix retime 同步 属性 对轴"},
-		{ID: "modal:help", Title: "快捷键与鼠标手势速查表 (F1)", Detail: "Space 播放 · Ctrl+Enter 下一行 · Ctrl+[/] 设起止点", Keywords: "help shortcut 快捷键 帮助"},
-		{ID: "edit:split", Title: "✂ 按当前播放指针切分字幕行 (Ctrl+B)", Detail: "将当前行拆分为前后两行", Keywords: "split 切分 拆分"},
-		{ID: "edit:dup", Title: "复制当前字幕行 (Ctrl+D)", Detail: "在下方克隆一行", Keywords: "duplicate 复制 克隆"},
-		{ID: "edit:comment", Title: "切换所选行注释/对白状态 (Ctrl+/)", Detail: "Dialogue <-> Comment", Keywords: "comment 注释"},
-		{ID: "edit:fold", Title: "折叠当前多选字幕行 (Line Folding)", Detail: "将多选行折叠为可展开分组", Keywords: "fold 折叠 分组"},
-		{ID: "edit:unfold", Title: "展开全部已折叠字幕行", Detail: "显示全部行", Keywords: "unfold 展开"},
-		{ID: "edit:clean_ai", Title: "一键清理 0ms 幽灵行与 AI 碎轴", Detail: "移除 0ms 空行 · 合并微碎片 · 延长闪现行", Keywords: "clean ghost ai 清理 碎轴 幽灵"},
-		{ID: "video:sync", Title: "一键同步脚本分辨率与色彩矩阵至片源", Detail: "PlayRes / LayoutRes / YCbCr Matrix", Keywords: "sync 同步 分辨率 色彩"},
-		{ID: "video:snap_png", Title: "导出当前帧透明背景字幕 PNG (Aegisub 3.5)", Detail: "32-bit RGBA 透明字幕图写入 ./exports/", Keywords: "png snapshot 截图 透明"},
-		{ID: "pgs:autofix", Title: "大金一键智能过水降级 (Auto-Fix)", Detail: "调色板动画 + 双窗优化 + 局部降帧", Keywords: "autofix 过水 降级"},
-		{ID: "pgs:export", Title: "导出大金母版 (.pes + .mui + .sup)", Detail: "选择保存位置，重新编码并校验当前工程", Keywords: "export 导出 pes mui sup"},
-		{ID: "fx:sushi", Title: "运行 Sushi 声纹自动对轴 (TV → BD)", Detail: "音频互相关自动对齐字幕", Keywords: "sushi 声纹 对轴"},
-		{ID: "fx:fonts", Title: "运行 SFNT 字体缺字诊断 (assfonts)", Detail: "扫描全部样式与 \\fn 标签所需字形与豆腐块", Keywords: "font 字体 缺字"},
-		{ID: "fx:cleanup", Title: "一键清理冗余 ASS 标签 (ScriptCleanup)", Detail: "合并重复覆盖标签与空行", Keywords: "cleanup 清理"},
-		{ID: "lua:open", Title: "打开 Lua Automation 4 脚本引擎", Detail: "LuaJIT 2.1 + karaskel/Yutils + 安全沙箱", Keywords: "lua 脚本 宏"},
-		{ID: "edit:undo", Title: "↩ 撤销上一步操作 (Ctrl+Z)", Detail: "事务级回滚", Keywords: "undo 撤销"},
-		{ID: "edit:redo", Title: "↪ 重做操作 (Ctrl+Shift+Z)", Detail: "事务级重做", Keywords: "redo 重做"},
+		{ID: "file:new", Title: "新建字幕", Detail: "从空白字幕开始", Keywords: "new 新建 工程"},
+		{ID: "file:save", Title: "保存", Detail: "Ctrl+S", Keywords: "save 保存"},
+		{ID: "file:save_as", Title: "另存为…", Detail: "Ctrl+Shift+A", Keywords: "另存 保存 ass"},
+		{ID: "file:recover", Title: "恢复上次自动保存", Detail: "打开最近的备份", Keywords: "恢复 快照 backup"},
+		{ID: "pgs:check", Title: "检查母版", Detail: "查看码率和兼容性", Keywords: "pgs 检查 校验 sup"},
+		{ID: "tab:timing", Title: "打轴", Detail: "按波形调整字幕时间", Keywords: "timing 轴 波形"},
+		{ID: "tab:typeset", Title: "排版", Detail: "调整位置、样式和动效", Keywords: "typeset fx 特效 排版 吸管"},
+		{ID: "tab:mastering", Title: "母版", Detail: "检查并导出蓝光字幕", Keywords: "sup pgs 大金 scenarist 过水"},
+		{ID: "tab:asr", Title: "语音转写", Detail: "从视频生成字幕", Keywords: "asr ai qwen whisper 语音 mcp"},
+		{ID: "file:open_video", Title: "打开视频…", Detail: "Ctrl+Shift+O", Keywords: "open video 打开 视频 片源"},
+		{ID: "file:open_sub", Title: "打开字幕…", Detail: "Ctrl+O", Keywords: "open subtitle 打开 字幕 导入"},
+		{ID: "modal:batch_export", Title: "批量导出…", Detail: "同时保存多种格式和分辨率", Keywords: "batch export 批量 导出 720p 1080p 4k srt sup"},
+		{ID: "modal:video_pad", Title: "视频黑边…", Detail: "在画面上下留出字幕空间", Keywords: "letterbox pad black bar 黑边 16:9 16:10 比例 窄视频"},
+		{ID: "pgs:export_sup", Title: "导出蓝光字幕…", Detail: "保存为 SUP 文件", Keywords: "sup pgs 导出 蓝光 图形字幕"},
+		{ID: "zh:s2t", Title: "简体转繁体", Detail: "保留字幕样式", Keywords: "s2t 简体 繁体 转换 繁化"},
+		{ID: "zh:t2s", Title: "繁体转简体", Detail: "保留字幕样式", Keywords: "t2s 繁体 简体 转换 简化"},
+		{ID: "fx:collect_fonts", Title: "打包字体", Detail: "将字体和清单保存到 exports/fonts_pack", Keywords: "font collector 字体 打包 收集"},
+		{ID: "modal:bilingual", Title: "合并双语字幕…", Detail: "按时间对齐两种语言", Keywords: "bilingual merge align 双语 合并 对齐 中英 中日"},
+		{ID: "modal:polish", Title: "整理字幕…", Detail: "断句、标点、空格和简繁转换", Keywords: "polish punct break 断句 标点 空格 sdh 盘古"},
+		{ID: "polish:punct_space", Title: "将标点换成空格", Detail: "处理中文逗号和句号", Keywords: "punct space 标点 空格 逗号 句号"},
+		{ID: "polish:autobreak", Title: "自动换行", Detail: "按每行字数限制折行", Keywords: "break wrap 断句 断行 折行"},
+		{ID: "tpl:capture", Title: "保存为模板", Detail: "使用所选字幕的样式和文字", Keywords: "custom template 自定义 模板 语种"},
+		{ID: "tpl:add_lang_preview", Title: "用所选字幕预览", Detail: "替换模板中的示例文字", Keywords: "custom text preview 预览 文本 语种"},
+		{ID: "range:hdr10", Title: "切换到 HDR10", Detail: "使用母版页设置的亮度", Keywords: "hdr hdr10 pq bt2020 压暗"},
+		{ID: "range:sdr", Title: "切换到 SDR", Detail: "恢复标准亮度", Keywords: "sdr bt709 提亮 还原"},
+		{ID: "range:dual", Title: "导出 HDR 和 SDR 两版字幕", Detail: "保存到 exports 文件夹", Keywords: "dual 双版 hdr sdr export 导出"},
+		{ID: "preset:zh_en", Title: "中文在上，英语在下", Detail: "双语样式", Keywords: "上中下英 双语 preset 样式"},
+		{ID: "preset:zh_ja", Title: "中文在上，日语在下", Detail: "双语样式", Keywords: "上中下日 双语 preset 样式"},
+		{ID: "preset:en_zh", Title: "英语在上，中文在下", Detail: "双语样式", Keywords: "上英下中 双语 preset"},
+		{ID: "preset:ja_zh", Title: "日语在上，中文在下", Detail: "双语样式", Keywords: "上日下中 双语 preset"},
+		{ID: "fansub:autofix", Title: "修复常见问题", Detail: "检查标签、换行和淡入淡出时间", Keywords: "lint fix 规范 修复 体检"},
+		{ID: "mod:transpile", Title: "转换为 libass 标签", Detail: "转换支持的 VSFilterMod 特效", Keywords: "vsfiltermod mod libass 转译 兼容"},
+		{ID: "modal:io", Title: "导入和导出…", Detail: "从文件或剪贴板导入，或转换字幕格式", Keywords: "import export convert ass srt vtt lrc 导入 导出 互转 转换"},
+		{ID: "edit:sort", Title: "按时间排序", Detail: "按开始时间从早到晚排列", Keywords: "sort order 排序 时间"},
+		{ID: "modal:layout", Title: "工作区布局…", Detail: "调整面板位置和显示", Keywords: "layout 布局 拖拽 面板 习惯"},
+		{ID: "modal:shift", Title: "调整字幕时间…", Detail: "按毫秒或帧数移动字幕", Keywords: "shift 偏移 时间 帧"},
+		{ID: "modal:tpp", Title: "微调时间轴…", Detail: "延长字幕、消除间隔或对齐关键帧", Keywords: "tpp post processor 后处理 前导 关键帧"},
+		{ID: "modal:select", Title: "按条件选行…", Detail: "按内容、时长或语速筛选", Keywords: "select 选行 筛选 正则 cps"},
+		{ID: "modal:trans", Title: "逐行翻译…", Detail: "对照原文输入译文", Keywords: "translate 翻译 助手 双语"},
+		{ID: "edit:join", Title: "合并所选字幕", Detail: "保留每句的换行", Keywords: "join merge 合并"},
+		{ID: "modal:style", Title: "管理样式…", Detail: "修改字体、颜色和对齐方式", Keywords: "style 样式 字体 颜色"},
+		{ID: "modal:find", Title: "查找和替换…", Detail: "Ctrl+H", Keywords: "find replace 查找 替换 正则"},
+		{ID: "modal:script", Title: "脚本属性…", Detail: "调整分辨率、色彩或校准时间轴", Keywords: "script playres layoutres matrix retime 同步 属性 对轴"},
+		{ID: "modal:help", Title: "快捷键和手势", Detail: "F1", Keywords: "help shortcut 快捷键 帮助"},
+		{ID: "edit:split", Title: "在当前位置切分", Detail: "Ctrl+B", Keywords: "split 切分 拆分"},
+		{ID: "edit:dup", Title: "复制当前行", Detail: "Ctrl+D", Keywords: "duplicate 复制 克隆"},
+		{ID: "edit:comment", Title: "切换注释", Detail: "Ctrl+/", Keywords: "comment 注释"},
+		{ID: "edit:fold", Title: "折叠所选字幕", Detail: "将多行收起为一组", Keywords: "fold 折叠 分组"},
+		{ID: "edit:unfold", Title: "全部展开", Detail: "显示折叠的字幕", Keywords: "unfold 展开"},
+		{ID: "edit:clean_ai", Title: "清理过短的字幕", Detail: "删除零时长行，合并或延长短句", Keywords: "clean ghost ai 清理 碎轴 幽灵"},
+		{ID: "video:sync", Title: "匹配视频参数", Detail: "同步字幕分辨率和色彩", Keywords: "sync 同步 分辨率 色彩"},
+		{ID: "video:snap_png", Title: "导出透明 PNG", Detail: "保存当前画面的字幕", Keywords: "png snapshot 截图 透明"},
+		{ID: "pgs:autofix", Title: "优化码率", Detail: "检查蓝光字幕，必要时降低动画帧率", Keywords: "autofix 过水 降级"},
+		{ID: "pgs:export", Title: "导出母版…", Detail: "同时生成 SUP、PES 和 MUI 文件", Keywords: "export 导出 pes mui sup"},
+		{ID: "fx:sushi", Title: "按音轨对轴…", Detail: "选择原片音轨，与当前视频对齐", Keywords: "sushi 声纹 对轴"},
+		{ID: "fx:fonts", Title: "检查缺字", Detail: "查看缺失的字体和字符数量", Keywords: "font 字体 缺字"},
+		{ID: "fx:cleanup", Title: "清理字幕标签", Detail: "移除冗余标签和空行", Keywords: "cleanup 清理"},
+		{ID: "lua:open", Title: "运行脚本…", Detail: "Lua 脚本和歌词模板", Keywords: "lua 脚本 宏"},
+		{ID: "edit:undo", Title: "撤销", Detail: "Ctrl+Z", Keywords: "undo 撤销"},
+		{ID: "edit:redo", Title: "重做", Detail: "Ctrl+Y", Keywords: "redo 重做"},
 	}
 }
 
 func (s *Store) ExecuteCommand(id string) {
 	switch id {
+	case "file:new":
+		s.NewBlankProject()
+	case "file:save":
+		s.SaveFromUI(false)
+	case "file:save_as":
+		s.SaveFromUI(true)
+	case "file:recover":
+		s.RecoverSnapshot()
+	case "pgs:check":
+		s.ActiveTab.Set(2)
+		s.StartMastering("", false, false)
 	case "tab:timing":
 		s.ActiveTab.Set(0)
 	case "tab:typeset":

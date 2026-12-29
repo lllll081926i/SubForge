@@ -34,9 +34,9 @@ func (s *Store) SetVideoLetterboxPreset(mode media.LetterboxMode) {
 	if mode == media.LetterboxNone {
 		s.Notify(fmt.Sprintf("已恢复原始视频比例 (%d×%d)", meta.Width, meta.Height))
 	} else if topPx == 0 && botPx == 0 {
-		s.Notify(fmt.Sprintf("当前视频 (%d×%d) 高度已满足 %s 比例，无需补黑边（可点击「手动加黑边」自定义上下黑边）", meta.Width, meta.Height, mode))
+		s.Notify(fmt.Sprintf("当前画面 %d×%d 已满足 %s，无需加黑边", meta.Width, meta.Height, mode))
 	} else {
-		s.Notify(fmt.Sprintf("✓ 已为视频上下补黑边至 %s → %d×%d（上 +%dpx / 下 +%dpx）", mode, effW, effH, topPx, botPx))
+		s.Notify(fmt.Sprintf("已调整为 %s · %d×%d（上 %d，下 %d 像素）", mode, effW, effH, topPx, botPx))
 	}
 }
 
@@ -72,7 +72,7 @@ func (s *Store) ApplyCustomVideoLetterbox(topPx, bottomPx int) {
 	if mode == media.LetterboxNone {
 		s.Notify("已清除上下黑边，恢复原画比例")
 	} else {
-		s.Notify(fmt.Sprintf("✓ 已手动添加上下黑边：上 +%dpx / 下 +%dpx → 有效画面 %d×%d", rTop, rBot, effW, effH))
+		s.Notify(fmt.Sprintf("上 %d，下 %d 像素 · 画面 %d×%d", rTop, rBot, effW, effH))
 	}
 }
 
@@ -114,7 +114,7 @@ func (s *Store) SyncScriptToLetterboxedVideo() {
 	s.CheckVideoScriptSync()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已将脚本 PlayRes 同步为黑边后画布 %d×%d（上 +%d / 下 +%dpx）", effW, effH, topPx, botPx))
+	s.Notify(fmt.Sprintf("字幕画布 %d×%d · 上 %d，下 %d 像素", effW, effH, topPx, botPx))
 }
 
 func (s *Store) updateVideoPadSummary() {

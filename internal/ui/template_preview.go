@@ -21,7 +21,7 @@ func templateGalleryPanel(store *app.Store) {
 	// 1. Compact SDR/HDR One-Click Mastering Bar
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(12), s.Gap(8)).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			mui.Text("SDR / HDR 字幕适配").Style(StyleSectionLabel)
+			mui.Text("字幕亮度").Style(StyleSectionLabel)
 			mui.Dynamic(func() {
 				src := store.SourceRangeMode.Get()
 				sub := store.SubRangeMode.Get()
@@ -48,16 +48,16 @@ func templateGalleryPanel(store *app.Store) {
 			})
 		})
 		mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			mui.Button("SDR 提亮 100%").
-				Tooltip("将 HDR 压暗字幕一键提亮还原为 SDR 纯白 (BT.709)").
+			mui.Button("SDR").
+				Tooltip("恢复标准亮度").
 				Style(StyleGhostBtn, s.Grow(1)).
 				OnClick(func() { store.ApplySubtitleRange(ass.RangeSDR, 100) })
-			mui.Button("HDR10 压暗").
-				Tooltip("将 SDR 字幕一键压暗至 203 nits 参考白 (BT.2020)").
+			mui.Button("HDR10").
+				Tooltip("按 HDR 亮度设置调整字幕").
 				Style(StyleGhostBtn, s.Grow(1)).
 				OnClick(func() { store.ApplySubtitleRange(ass.RangeHDR10, store.SUPHDRScale.Peek()) })
 			mui.Button("双版导出").
-				Tooltip("一键同时导出 _SDR_BT709.ass 与 _HDR_BT2020.ass").
+				Tooltip("分别保存 HDR 和 SDR 字幕").
 				Style(StyleAccentBtn).
 				OnClick(func() {
 					if _, _, err := store.ExportDualHDRSDR("exports"); err != nil {
@@ -71,19 +71,19 @@ func templateGalleryPanel(store *app.Store) {
 	// 2. Built-in VSFilterMod Engine Strip
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(10), s.Gap(6)).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			mui.Text("内置滤镜引擎 (VSFilterMod)").Style(StyleSectionLabel)
+			mui.Text("渲染方式").Style(StyleSectionLabel)
 			mui.Dynamic(func() {
 				eng := store.FilterEngine.Get()
 				if eng == 0 {
-					Pill("内置 Mod · 免 DLL", ColAccent)
+					Pill("内置", ColAccent)
 				} else if eng == 1 {
-					Pill("严格 libass", ColSuccess)
+					Pill("libass", ColSuccess)
 				} else {
-					Pill("CSRI DLL 桥接", ColPurple)
+					Pill("VSFilterMod", ColPurple)
 				}
 			})
 		})
-		mui.Segmented(store.FilterEngine, "内置 Mod", "标准 libass", "CSRI DLL").
+		mui.Segmented(store.FilterEngine, "内置", "libass", "VSFilterMod").
 			Label("滤镜引擎").
 			OnChange(func() { store.SetFilterEngine(store.FilterEngine.Peek()) })
 	})
@@ -96,7 +96,7 @@ func templateGalleryPanel(store *app.Store) {
 	// 4. Category Tabs + Click-to-Preview Template List
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(10), s.Gap(8)).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
-			cats := []string{"双语", "Mod特效", "花字", "屏幕字", "译注", "歌词KTV", "自定义"}
+			cats := []string{"双语", "特效", "花字", "屏幕字", "译注", "歌词", "自定义"}
 			for i, name := range cats {
 				idx, label := i, name
 				mui.Dynamic(func() {
@@ -119,23 +119,23 @@ func templateGalleryPanel(store *app.Store) {
 				customTxt := store.CustomPreviewTxt.Get()
 
 				mui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					mui.Text("从当前选中字幕行保存自定义模板，或将选中的不同语种设为自定义预览文本").Style(StyleMuted)
+					mui.Text("用选中的字幕创建模板，或预览其他样式").Style(StyleMuted)
 					mui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 						mui.TextInput(store.CustomTplName).
-							Placeholder("自定义模板名称（留空自动命名）").
+							Placeholder("模板名称（可留空）").
 							Style(StyleInput, s.Grow(1))
 						mui.Button("保存模板").
-							Tooltip("捕获当前选中行的样式、ASS/Mod 标签与多语种文本为可复用模板").
+							Tooltip("保存所选字幕的样式、标签和文字").
 							Style(StyleAccentBtn).
 							OnClick(func() { _, _ = store.CaptureSelectionAsCustomTemplate() })
 					})
 					mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						mui.Button("+ 选行语种作自定义文本").
-							Tooltip("自动识别当前选中的中文/英文/日文等语种，立即用于免应用实时预览区").
+						mui.Button("用所选字幕预览").
+							Tooltip("用选中的字幕替换示例文字").
 							Style(StyleGhostBtn, s.Grow(1)).
 							OnClick(func() { store.AddSelectedLanguagesToCustomPreviewText() })
 						if len(customTxt) > 0 {
-							mui.Button("恢复默认示例").Style(StyleFlatBtn).OnClick(func() { store.ClearCustomPreviewText() })
+							mui.Button("恢复示例").Style(StyleFlatBtn).OnClick(func() { store.ClearCustomPreviewText() })
 						}
 					})
 					if len(customTxt) > 0 {
@@ -147,13 +147,13 @@ func templateGalleryPanel(store *app.Store) {
 						}
 						if len(tags) > 0 {
 							mui.Box().Style(s.Width(s.Fill), s.PaddingX(10), s.PaddingY(6), s.Background(ColAccentSoft), s.Radius(5)).Children(func() {
-								mui.Text("当前自定义预览文本 · "+strings.Join(tags, " | ")).Style(s.FontSize(11), s.TextColor(ColAccent))
+								mui.Text("预览文字 · "+strings.Join(tags, " | ")).Style(s.FontSize(11), s.TextColor(ColAccent))
 							})
 						}
 					}
 
 					if len(customTemplates) == 0 {
-						mui.Text("暂无已保存的自定义模板。选中任意字幕行（支持同时选中文+外语多行）后点击「保存模板」即可创建。").Style(StyleMuted)
+						mui.Text("选中字幕后，点击「保存模板」。").Style(StyleMuted)
 						return
 					}
 					for _, ct := range customTemplates {
@@ -183,7 +183,7 @@ func templateGalleryPanel(store *app.Store) {
 
 			if cat == 0 {
 				// Bilingual Layout Presets (上中下英 / 上中下日 / 上英下中 / 上日下中 / 上中下外)
-				mui.Text("默认：中文纯白微描边 · 外语亮土黄 #F2C96B 微描边（点击即预览）").Style(StyleMuted)
+				mui.Text("点击模板预览效果，选择「应用」修改字幕").Style(StyleMuted)
 				for _, bp := range ass.BilingualPresetCatalog() {
 					info := bp
 					key := "layout:" + string(info.ID)
@@ -345,13 +345,13 @@ func liveTemplatePreviewStage(store *app.Store) {
 			mui.Text(func() string {
 				key := store.PreviewPresetKey.Get()
 				if key == "" {
-					return "免应用实时预览"
+					return "模板预览"
 				}
-				return "实时预览中 · 未修改工程"
+				return "预览中"
 			}).Style(StyleSectionLabel)
 			mui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-				mui.Button("+ 选行作文本").
-					Tooltip("将当前选中的不同语种添加为自定义预览文本").
+				mui.Button("用所选字幕").
+					Tooltip("用选中的字幕替换示例文字").
 					Style(StyleFlatBtn).
 					OnClick(func() { store.AddSelectedLanguagesToCustomPreviewText() })
 				mui.Dynamic(func() {
@@ -481,7 +481,7 @@ func liveTemplatePreviewStage(store *app.Store) {
 
 				p, ok := ass.FindASSTagPreset(key)
 				if !ok {
-					mui.Text("点击下方模板即可实时预览").Style(s.FontSize(12), s.TextColor(colWhite))
+					mui.Text("选择模板预览效果").Style(s.FontSize(12), s.TextColor(colWhite))
 					return
 				}
 

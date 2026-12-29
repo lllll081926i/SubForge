@@ -110,7 +110,7 @@ func (s *Store) SetSourceRangeMode(idx int) {
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
 	if idx != s.SubRangeMode.Peek() {
-		s.Notify(fmt.Sprintf("已切换片源模式为 %s（当前字幕与片源动态范围不一致，可一键适配 HDR/SDR 字幕）", label))
+		s.Notify(fmt.Sprintf("视频已设为 %s，与字幕亮度设置不同", label))
 	} else {
 		s.Notify("已切换片源模式为 " + label)
 	}
@@ -119,6 +119,10 @@ func (s *Store) SetSourceRangeMode(idx int) {
 // SetFilterEngine switches between Built-in VSFilterMod Engine, Strict libass, and CSRI DLL Bridge.
 func (s *Store) SetFilterEngine(idx int) {
 	if idx < 0 || idx > 2 {
+		idx = 0
+	}
+	fallback := idx == 2 && (s.Renderer == nil || !s.Renderer.IsCSRILoaded())
+	if fallback {
 		idx = 0
 	}
 	s.SUPReport.Set(nil)
@@ -133,22 +137,22 @@ func (s *Store) SetFilterEngine(idx int) {
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
 
+	if fallback {
+		s.Notify("VSFilterMod 不可用，已切换到内置渲染")
+		return
+	}
 	switch mode {
 	case ass.FilterEngineLibassStrict:
 		compat := ass.AnalyzeModCompatibility(s.Doc)
 		if compat.EventsUsingMod > 0 {
-			s.Notify(fmt.Sprintf("已切换为严格 libass 模式：检测到 %d 行含 VSFilterMod 标签（可一键转译兼容或导出 SUP）", compat.EventsUsingMod))
+			s.Notify(fmt.Sprintf("有 %d 行使用扩展特效，在 libass 下可能显示不同", compat.EventsUsingMod))
 		} else {
-			s.Notify("已切换为标准 libass / ASSv4+ 严格兼容模式")
+			s.Notify("已切换到 libass")
 		}
 	case ass.FilterEngineCSRIDLL:
-		if csri.ExternalDLLFound {
-			s.Notify("✓ 已切换至外置 CSRI VSFilterMod.dll 桥接：" + filepath.Base(csri.ExternalDLLPath))
-		} else {
-			s.Notify("未发现外置 csri/VSFilterMod.dll，已自动由 SubForge 内置 Mod 引擎无缝接管渲染")
-		}
+		s.Notify("已切换到 VSFilterMod")
 	default:
-		s.Notify("✓ 已启用 SubForge 内置 VSFilterMod 扩展引擎（免 DLL 支持 \\1vc/\\distort/\\jitter/\\moves4 等扩展标签）")
+		s.Notify("已切换到内置渲染")
 	}
 }
 
@@ -168,11 +172,11 @@ func (s *Store) ApplySubtitleRange(mode ass.DynamicRangeMode, lumaPct float64) a
 	}
 
 	var rep ass.DynamicRangeReport
-	label := "一键提亮还原 SDR 字幕 (100% · BT.709)"
+	label := "切换到 SDR"
 	if mode == ass.RangeHDR10 {
-		label = fmt.Sprintf("一键制作 HDR10 字幕 (%.0f%% · BT.2020)", scale*100)
+		label = fmt.Sprintf("切换到 HDR10 · %.0f%%", scale*100)
 	} else if mode == ass.RangeHLG {
-		label = fmt.Sprintf("一键制作 HLG 字幕 (%.0f%% · BT.2020)", scale*100)
+		label = fmt.Sprintf("切换到 HLG · %.0f%%", scale*100)
 	}
 
 	_ = s.History.Commit(s.Doc, label, func(d *ass.Document) error {
@@ -193,9 +197,9 @@ func (s *Store) ApplySubtitleRange(mode ass.DynamicRangeMode, lumaPct float64) a
 	s.RefreshVideoFrame()
 
 	if rep.NewMode == ass.RangeSDR {
-		s.Notify(fmt.Sprintf("✓ 已一键提亮还原为 SDR 字幕 (100%% 纯白 · %s)：同步 %d 套样式 / %d 处行内色标", rep.YCbCrMatrix, rep.StylesScaled, rep.TagsScaled))
+		s.Notify(fmt.Sprintf("SDR · %s · 已调整 %d 个样式和 %d 处颜色", rep.YCbCrMatrix, rep.StylesScaled, rep.TagsScaled))
 	} else {
-		s.Notify(fmt.Sprintf("✓ 已一键制作 %s 字幕 (%.0f%% 参考白 · %s)：压暗 %d 套样式 / %d 处行内色标", strings.ToUpper(string(rep.NewMode)), rep.NewScale*100, rep.YCbCrMatrix, rep.StylesScaled, rep.TagsScaled))
+		s.Notify(fmt.Sprintf("%s %.0f%% · %s · 已调整 %d 个样式和 %d 处颜色", strings.ToUpper(string(rep.NewMode)), rep.NewScale*100, rep.YCbCrMatrix, rep.StylesScaled, rep.TagsScaled))
 	}
 	return rep
 }
@@ -250,7 +254,7 @@ func (s *Store) ExportDualHDRSDR(outDir string) (sdrPath, hdrPath string, err er
 	if err = os.WriteFile(hdrPath, []byte(hdrDoc.String()), 0o644); err != nil {
 		return "", "", err
 	}
-	s.Notify(fmt.Sprintf("✓ 已一键导出 HDR+SDR 双版字幕：%s 与 %s", filepath.Base(sdrPath), filepath.Base(hdrPath)))
+	s.Notify(fmt.Sprintf("已导出 %s 和 %s", filepath.Base(sdrPath), filepath.Base(hdrPath)))
 	return sdrPath, hdrPath, nil
 }
 
@@ -281,7 +285,7 @@ func (s *Store) ApplyBilingualStylePreset(preset ass.BilingualPresetID) ass.Pres
 			break
 		}
 	}
-	s.Notify(fmt.Sprintf("✓ 已套用「%s」双语预设（中文纯白微描边 + 外语亮土黄 #F2C96B · 已装入 %d 套角色样式）", label, rep.StylesUpserted))
+	s.Notify(fmt.Sprintf("已应用「%s」· %d 个样式", label, rep.StylesUpserted))
 	return rep
 }
 
@@ -303,7 +307,7 @@ func (s *Store) ApplyASSTagPreset(presetID string) int {
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
 	if n > 0 {
-		s.Notify(fmt.Sprintf("✓ 已将「%s」应用至 %d 行字幕", name, n))
+		s.Notify(fmt.Sprintf("已将「%s」应用至 %d 行字幕", name, n))
 	} else {
 		s.Notify("请先选择至少一条对白字幕行再应用预设")
 	}
@@ -317,7 +321,7 @@ func (s *Store) PreviewTemplate(key string) {
 		// Toggle off on second click
 		s.PreviewPresetKey.Set("")
 		s.RefreshVideoFrame()
-		s.Notify("已退出模板免应用预览，恢复当前工程实时画面")
+		s.Notify("已退出预览")
 		return
 	}
 	s.PreviewPresetKey.Set(key)
@@ -329,7 +333,7 @@ func (s *Store) PreviewTemplate(key string) {
 		lid := ass.BilingualPresetID(strings.TrimPrefix(key, "layout:"))
 		for _, p := range ass.BilingualPresetCatalog() {
 			if p.ID == lid {
-				s.Notify("👁 免应用实时预览：「" + p.Name + "」（未修改工程，满意后点击「应用」）")
+				s.Notify("正在预览「" + p.Name + "」")
 				return
 			}
 		}
@@ -337,12 +341,12 @@ func (s *Store) PreviewTemplate(key string) {
 	if strings.HasPrefix(key, "custom:") {
 		cid := strings.TrimPrefix(key, "custom:")
 		if tpl, ok := s.FindCustomTemplate(cid); ok {
-			s.Notify("👁 免应用实时预览自定义模板：「" + tpl.Name + "」（未修改工程，满意后点击「立即应用」）")
+			s.Notify("正在预览「" + tpl.Name + "」")
 			return
 		}
 	}
 	if p, ok := ass.FindASSTagPreset(key); ok {
-		s.Notify("👁 免应用实时预览：「" + p.Name + "」（未修改工程，满意后点击「应用到选中行」）")
+		s.Notify("正在预览「" + p.Name + "」")
 	}
 }
 
@@ -370,7 +374,7 @@ func (s *Store) RunFansubAutoFix() int {
 	fMode := s.ActiveFilterEngine()
 	var fixed int
 	var actions []string
-	_ = s.History.Commit(s.Doc, "字幕圈规范一键体检修复", func(d *ass.Document) error {
+	_ = s.History.Commit(s.Doc, "修复常见问题", func(d *ass.Document) error {
 		fixed, actions = ass.AutoFixFansubIssues(d, mode, fMode)
 		return nil
 	})
@@ -380,9 +384,9 @@ func (s *Store) RunFansubAutoFix() int {
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
 	if fixed == 0 {
-		s.Notify("✓ 字幕圈规范体检通过：未发现需要自动修复的兼容性或标签问题")
+		s.Notify("未发现需要修复的问题")
 	} else {
-		s.Notify(fmt.Sprintf("✓ 一键修复 %d 处字幕圈常见问题：%s", fixed, strings.Join(actions, " · ")))
+		s.Notify(fmt.Sprintf("已修复 %d 处 · %s", fixed, strings.Join(actions, " · ")))
 	}
 	return fixed
 }
@@ -403,7 +407,7 @@ func (s *Store) TranspileModForLibass() int {
 	if n == 0 {
 		s.Notify("当前脚本不含需要转译的 VSFilterMod 扩展标签")
 	} else {
-		s.Notify(fmt.Sprintf("✓ 已将 %d 行 VSFilterMod 扩展标签转译为标准 libass 兼容代码", n))
+		s.Notify(fmt.Sprintf("已转换 %d 行扩展特效", n))
 	}
 	return n
 }

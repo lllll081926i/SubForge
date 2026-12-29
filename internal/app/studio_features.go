@@ -52,7 +52,7 @@ func (s *Store) BatchShiftSelected(deltaMS int64) int {
 	})
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已批量平移 %d 行字幕 (%+dms)", moved, deltaMS))
+	s.Notify(fmt.Sprintf("已批量平移 %d 行字幕 (%+dms)", moved, deltaMS))
 	return moved
 }
 
@@ -269,7 +269,7 @@ func (s *Store) AdjustKaraokeSyllableBoundary(targetMS int64) bool {
 	s.EditText.Set(updated)
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("🎤 已调整第 %d 音节分界点 → %s", idx+1, ass.FormatTimestamp(targetMS)))
+	s.Notify(fmt.Sprintf("第 %d 个音节 · %s", idx+1, ass.FormatTimestamp(targetMS)))
 	return true
 }
 
@@ -279,6 +279,7 @@ func (s *Store) RunFindReplace() (int, int, error) {
 	if q == "" {
 		return 0, 0, nil
 	}
+	s.FlushActiveEdit()
 	var changed, count int
 	var rerr error
 	_ = s.History.Commit(s.Doc, "查找替换: "+q, func(d *ass.Document) error {
@@ -288,8 +289,15 @@ func (s *Store) RunFindReplace() (int, int, error) {
 			UseRegex:    s.FindRegex.Peek(),
 			Scope:       ass.FindReplaceScope(s.FindScope.Peek()),
 		})
+		if rerr == nil && changed == 0 {
+			return fmt.Errorf("没有匹配的字幕")
+		}
 		return rerr
 	})
+	if rerr == nil && changed == 0 {
+		s.Notify("没有匹配的字幕")
+		return 0, 0, nil
+	}
 	if rerr != nil {
 		s.Notify("正则错误: " + rerr.Error())
 		return 0, 0, rerr
@@ -299,7 +307,7 @@ func (s *Store) RunFindReplace() (int, int, error) {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 查找替换完成：%d 行 / %d 处匹配已更新", changed, count))
+	s.Notify(fmt.Sprintf("已替换 %d 行中的 %d 处文字", changed, count))
 	return changed, count, nil
 }
 
@@ -374,13 +382,14 @@ func (s *Store) SaveStyleFromEditor() {
 	})
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify("✓ 样式已更新: " + name)
+	s.Notify("已更新样式 · " + name)
 }
 
 // CommitQuadPerspective solves 3D ASS perspective tags from the 4 interactive canvas handles.
 func (s *Store) CommitQuadPerspective() {
 	id := s.SelectedID.Peek()
-	res := fx.QuadToPerspective(s.QuadCorners, 1920, 1080)
+	w, h := s.Doc.PlayRes()
+	res := fx.QuadToPerspective(s.QuadCorners, float64(w), float64(h))
 	_ = s.History.Commit(s.Doc, "四角透视变形", func(d *ass.Document) error {
 		if _, ev := d.FindEventByID(id); ev != nil {
 			ev.RawText = res.ApplyTo(ev.RawText)
@@ -392,7 +401,7 @@ func (s *Store) CommitQuadPerspective() {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 四角透视已更新: \\pos(%.0f,%.0f) \\frx%.1f \\fry%.1f \\frz%.1f", res.PosX, res.PosY, res.FRX, res.FRY, res.FRZ))
+	s.Notify("已应用四角透视")
 }
 
 // CommitClipRect writes the interactive \clip(x1,y1,x2,y2) rectangle to the active line.
@@ -417,7 +426,7 @@ func (s *Store) CommitClipRect() {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify("✓ 矢量蒙版已更新: \\clip" + clipVal)
+	s.Notify("已应用遮罩 · %d 个点 · %s" + clipVal)
 }
 
 // InspectExternalSUP reverse-parses an external .sup file and displays Scenarist compliance results.
@@ -432,11 +441,9 @@ func (s *Store) InspectExternalSUP(path string) error {
 		return err
 	}
 	s.setMasteringReport(nil, insp.Report, s.CurrentPGOptions(false))
-	s.SUPInspectSummary.Set(fmt.Sprintf("已逆向体检 %s · %dx%d · %d DisplaySets · %d 调色板动画 · 最大 %d 窗 · 含0x00=%v · PASS=%v",
-		filepath.Base(path), insp.CanvasWidth, insp.CanvasHeight, insp.TotalDisplaySets,
-		insp.PaletteOnlyCount, insp.MaxWindowsUsed, insp.UsesIndexZero, insp.Report.Passed))
+	s.SUPInspectSummary.Set(fmt.Sprintf("%s · %d×%d · %d 次画面更新", filepath.Base(path), insp.CanvasWidth, insp.CanvasHeight, insp.TotalDisplaySets))
 	s.ActiveTab.Set(2)
-	s.Notify("✓ 外部 SUP 逆向体检完成: " + filepath.Base(path))
+	s.Notify("已检查蓝光字幕 · " + filepath.Base(path))
 	return nil
 }
 
@@ -459,11 +466,7 @@ func (s *Store) TriggerAutosave() (string, error) {
 	if s.Autosave == nil {
 		return "", nil
 	}
-	p, err := s.Autosave.SaveSnapshot(s.Doc, s.ProjectTitle.Peek())
-	if err == nil {
-		s.Notify("💾 自动备份快照已写入: " + filepath.Base(p))
-	}
-	return p, err
+	return s.Autosave.SaveSnapshot(s.Doc, s.ProjectTitle.Peek())
 }
 
 func (s *Store) RunVLMSignTypeset() {
@@ -485,7 +488,7 @@ func (s *Store) RunVLMSignTypeset() {
 		}
 		signs, err := ai.GenerateSignsFromYUV(context.Background(), frame, w, h, ms, ms+3000, cfg)
 		if err != nil {
-			msg := "VLM 看图打屏幕字失败: " + err.Error()
+			msg := "无法识别画面文字 · " + err.Error()
 			s.DispatchUI(func() { s.Notify(msg) })
 			return
 		}
@@ -507,7 +510,7 @@ func (s *Store) RunVLMSignTypeset() {
 			})
 			s.RefreshDerived()
 			s.RefreshVideoFrame()
-			s.Notify(fmt.Sprintf("✓ VLM 看图识别完成：已生成 %d 条屏幕字初稿", len(signs)))
+			s.Notify(fmt.Sprintf("已识别 %d 处画面文字", len(signs)))
 		})
 	}()
 }
@@ -565,7 +568,7 @@ func (s *Store) RunLLMPolishSelected() {
 			}
 			s.RefreshDerived()
 			s.RefreshVideoFrame()
-			s.Notify(fmt.Sprintf("✓ AI 润色完成：已优化 %d 行字幕", updated))
+			s.Notify(fmt.Sprintf("已润色 %d 行字幕", updated))
 		})
 	}()
 }

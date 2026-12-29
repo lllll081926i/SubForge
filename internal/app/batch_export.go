@@ -81,11 +81,11 @@ func (s *Store) RunBatchExportFromModal() (*BatchExportReport, error) {
 		SRT16x9SafeWrap:    true,
 	})
 	if err != nil {
-		s.Notify("一键多格式导出失败: " + err.Error())
+		s.Notify("无法导出 · " + err.Error())
 		return nil, err
 	}
-	s.BatchLastSummary.Set(fmt.Sprintf("✓ 已生成 %d 个字幕文件至 %s（SRT 已强制 16:9 规范）", rep.TotalFiles, rep.OutDir))
-	s.Notify(fmt.Sprintf("✓ 一键多格式批量导出完成：共 %d 个文件 → %s", rep.TotalFiles, rep.OutDir))
-	s.ShowNativeToast("批量多格式导出完成", fmt.Sprintf("已生成 %d 个文件（720p/1080p/4K · 16:9 SRT）→ %s", rep.TotalFiles, rep.OutDir), "", false)
+	s.BatchLastSummary.Set(fmt.Sprintf("已导出 %d 个文件到 %s", rep.TotalFiles, rep.OutDir))
+	s.Notify(fmt.Sprintf("已导出 %d 个文件到 %s", rep.TotalFiles, rep.OutDir))
+	s.ShowNativeToast("导出完成", fmt.Sprintf("已导出 %d 个文件到 %s", rep.TotalFiles, rep.OutDir), "", false)
 	return rep, nil
 }

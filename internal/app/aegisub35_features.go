@@ -81,7 +81,7 @@ func (s *Store) SyncScriptHeadersWithVideo() {
 	s.CheckVideoScriptSync()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已同步脚本头至 %dx%d · %s", effW, effH, s.Doc.YCbCrMatrix()))
+	s.Notify(fmt.Sprintf("字幕已匹配视频 · %dx%d · %s", effW, effH, s.Doc.YCbCrMatrix()))
 }
 
 // LoadScriptPropertiesToEditor populates the Script Properties / LayoutRes / Matrix modal signals.
@@ -127,7 +127,7 @@ func (s *Store) SaveScriptPropertiesFromEditor() {
 	s.CheckVideoScriptSync()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 脚本属性已保存: PlayRes %dx%d · LayoutRes %dx%d · %s", pw, ph, lw, lh, mat))
+	s.Notify(fmt.Sprintf("已保存脚本属性 · %d×%d · 布局 %d×%d · %s", pw, ph, lw, lh, mat))
 }
 
 // ExportTransparentSubPNG saves the current frame's libass subtitle overlay with transparent
@@ -144,7 +144,7 @@ func (s *Store) ExportTransparentSubPNG(outDir string) (string, error) {
 		s.Notify("透明字幕 PNG 导出失败: " + err.Error())
 		return "", err
 	}
-	s.Notify("🖼 已导出透明背景字幕 PNG: " + outPath)
+	s.Notify("已导出透明 PNG · " + outPath)
 	return outPath, nil
 }
 
@@ -174,7 +174,7 @@ func (s *Store) PickVideoPixelColor(nx, ny float64, applyToLine bool) (string, s
 		}
 		s.RefreshDerived()
 		s.RefreshVideoFrame()
-		s.Notify(fmt.Sprintf("💧 吸管已取色 %s → 已写入 \\1c%s", hexRGB, assCol))
+		s.Notify(fmt.Sprintf("已取色 %s · %s", hexRGB, assCol))
 	}
 	return assCol, hexRGB
 }
@@ -216,7 +216,7 @@ func (s *Store) CommitVectorClip() {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 矢量蒙版已写入 (%d 顶点): \\clip%s", len(s.VectorClipPoints), clipVal))
+	s.Notify(fmt.Sprintf("已应用遮罩 · %d 个点 · %s", len(s.VectorClipPoints), clipVal))
 }
 
 // ToggleCommentSelected toggles Dialogue <-> Comment for all multi-selected rows (Ctrl+/).
@@ -234,7 +234,7 @@ func (s *Store) ToggleCommentSelected() int {
 	})
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已切换 %d 行注释/对白状态", toggled))
+	s.Notify(fmt.Sprintf("已切换 %d 行注释/对白状态", toggled))
 	return toggled
 }
 
@@ -248,7 +248,7 @@ func (s *Store) FoldSelectedLines(name string) bool {
 		}
 	}
 	if len(ids) < 2 {
-		s.Notify("请先按住 Shift/Ctrl 选中至少 2 行再执行折叠")
+		s.Notify("选择两行以上即可折叠")
 		return false
 	}
 	if strings.TrimSpace(name) == "" {
@@ -261,7 +261,7 @@ func (s *Store) FoldSelectedLines(name string) bool {
 		Collapsed: true,
 	})
 	s.RefreshDerived()
-	s.Notify(fmt.Sprintf("📁 已折叠 %d 行字幕为「%s」", len(ids), name))
+	s.Notify(fmt.Sprintf("已将 %d 行折叠为「%s」", len(ids), name))
 	return true
 }
 
@@ -280,7 +280,7 @@ func (s *Store) ToggleFold(foldID string) {
 func (s *Store) UnfoldAll() {
 	s.Folds = nil
 	s.RefreshDerived()
-	s.Notify("📂 已展开全部折叠行")
+	s.Notify("已展开全部字幕")
 }
 
 // CleanAITimings removes 0ms ghost lines, enforces minimum readable duration, and merges tiny gaps.
@@ -292,7 +292,7 @@ func (s *Store) CleanAITimings() ass.TimingCleanupReport {
 	})
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 碎轴清理完成: 删除 %d 条 0ms 幽灵行 · 合并 %d 条微碎片 · 延长 %d 条闪现行",
+	s.Notify(fmt.Sprintf("已删除 %d 行、合并 %d 行、延长 %d 行",
 		rep.RemovedZeroLines, rep.MergedAdjacent, rep.ExtendedShort))
 	return rep
 }
@@ -322,7 +322,7 @@ func (s *Store) ApplyLinearStretchFromInputs() (int, error) {
 	})
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 两点线性对轴完成：已按比例重排 %d 行时间轴", moved))
+	s.Notify(fmt.Sprintf("已校准 %d 行字幕", moved))
 	return moved, nil
 }
 
@@ -347,7 +347,7 @@ func (s *Store) SnapBoundaryToFrameMid(prevFrame bool, isEnd bool) {
 		label = "前一帧中点"
 	}
 	s.SetActiveEventBoundary(targetMS, isEnd)
-	s.Notify(fmt.Sprintf("✓ 已吸附至%s (%s，避免 10ms 舍入跨帧)", label, ass.FormatTimestamp(targetMS)))
+	s.Notify(fmt.Sprintf("%s · %s", label, ass.FormatTimestamp(targetMS)))
 }
 
 // CommitAndNextLine commits the current edit box text (if modified) and smoothly moves
@@ -431,7 +431,7 @@ func (s *Store) SplitActiveAtPlayhead() bool {
 		s.SelectedSet.Replace(secondID)
 		s.SelectEvent(secondID)
 	}
-	s.Notify(fmt.Sprintf("✂ 已在 %s 切分为两行", ass.FormatTimestamp(splitMS)))
+	s.Notify(fmt.Sprintf("已在 %s 切分", ass.FormatTimestamp(splitMS)))
 	return true
 }
 
@@ -461,6 +461,6 @@ func (s *Store) DuplicateActiveEvent() bool {
 		s.SelectedSet.Replace(dupID)
 		s.SelectEvent(dupID)
 	}
-	s.Notify("📋 已复制当前字幕行 (Ctrl+D)")
+	s.Notify("已复制当前行")
 	return true
 }

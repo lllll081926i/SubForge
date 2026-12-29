@@ -57,7 +57,7 @@ func (s *Store) SaveSubtitleFile(path string) error {
 			return err
 		}
 	}
-	s.Notify("✓ 已保存字幕文件: " + path)
+	s.Notify("已保存 · " + path)
 	return nil
 }
 
@@ -130,6 +130,7 @@ func (s *Store) installVideo(path string, ready preparedVideo) {
 	s.ASRProgress.Set(0)
 	s.ASRStage.Set("就绪")
 	s.Audio = ready.audio
+	s.HasAudio.Set(ready.audio != nil && len(ready.audio.Samples) > 0)
 	s.demoAudio = nil
 	s.CurrentMS.Set(0)
 	old := s.Video
@@ -249,7 +250,7 @@ func (s *Store) StopMCPServer() {
 		_ = httpSrv.Shutdown(ctx)
 	}
 	s.MCPEnabled.Set(false)
-	s.MCPStatus.Set("已停止 · 点击「启动实时 MCP 服务」即可开放外部 AI 实时协同")
+	s.MCPStatus.Set("未连接")
 }
 
 // 把外部操作排入与编辑器相同的事件队列，始终读取活动工程。

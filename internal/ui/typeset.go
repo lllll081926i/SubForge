@@ -39,7 +39,7 @@ func typesetCanvasAndCode(store *app.Store) {
 		func() {
 			mui.Column().Style(StylePane).Children(func() {
 				PaneHeader("排版画布", func() {
-					mui.Segmented(store.TSTool, "\\pos", "透视", "矩形遮罩", "矢量遮罩", "吸管", "旋转", "缩放").Label("排版工具")
+					mui.Segmented(store.TSTool, "位置", "透视", "矩形遮罩", "矢量遮罩", "吸管", "旋转", "缩放").Label("排版工具")
 				})
 
 				canvas := mui.Box().Style(
@@ -51,15 +51,26 @@ func typesetCanvasAndCode(store *app.Store) {
 					s.Overflow(s.Clip),
 				)
 				var boxW, boxH float32 = 800, 450
+				var padX, padY float32
+				var moving bool
+				dimensions := func() (float64, float64) {
+					w, h := store.Doc.PlayRes()
+					return float64(w), float64(h)
+				}
 				dragRev := mui.NewSignal(0)
 
 				canvas.Draw(func(p *mui.Painter, r mui.Rect) {
-					boxW, boxH = max(float32(1), r.W), max(float32(1), r.H)
+					w, h := dimensions()
+					vw, vh := store.SubBitmap.Size()
+					scale := min(r.W/float32(max(vw, 1)), r.H/float32(max(vh, 1)))
+					boxW, boxH = max(float32(1), float32(vw)*scale), max(float32(1), float32(vh)*scale)
+					padX, padY = (r.W-boxW)/2, (r.H-boxH)/2
+					r = mui.Rect{X: r.X + padX, Y: r.Y + padY, W: boxW, H: boxH}
 					p.Image(store.VideoBitmap, r, mui.Contain)
 					p.Image(store.SubBitmap, r, mui.Contain)
 
 					toScreen := func(nx, ny float64) (float32, float32) {
-						return r.X + float32(nx/1920.0)*r.W, r.Y + float32(ny/1080.0)*r.H
+						return r.X + float32(nx/w)*r.W, r.Y + float32(ny/h)*r.H
 					}
 
 					// AE-style subtle Action Safe (93%) & Title Safe (90%) reference guides
@@ -71,12 +82,12 @@ func typesetCanvasAndCode(store *app.Store) {
 						posX, posY := store.TSPosX.Peek(), store.TSPosY.Peek()
 						px, py := toScreen(posX, posY)
 						// Magnetic center snap guide lines (light up cobalt when aligned to X=960 or Y=540)
-						if math.Abs(posX-960.0) <= 2.0 {
-							cx, _ := toScreen(960, 0)
+						if math.Abs(posX-w/2) <= 2.0 {
+							cx, _ := toScreen(w/2, 0)
 							p.Line(cx, r.Y, cx, r.Y+r.H, 1.2, ColAccent.Alpha(0.85))
 						}
-						if math.Abs(posY-540.0) <= 2.0 {
-							_, cy := toScreen(0, 540)
+						if math.Abs(posY-h/2) <= 2.0 {
+							_, cy := toScreen(0, h/2)
 							p.Line(r.X, cy, r.X+r.W, cy, 1.2, ColAccent.Alpha(0.85))
 						}
 						p.Line(px-14, py, px+14, py, 1.5, s.Hex("#38BDF8"))
@@ -162,33 +173,43 @@ func typesetCanvasAndCode(store *app.Store) {
 						}
 						return v
 					}
-					nx := clamp(float64(ev.X/boxW)*1920.0, 0, 1920)
-					ny := clamp(float64(ev.Y/boxH)*1080.0, 0, 1080)
+					w, h := dimensions()
+					ev.X -= padX
+					ev.Y -= padY
+					if ev.Kind == mui.PointerPress && (ev.X < 0 || ev.Y < 0 || ev.X > boxW || ev.Y > boxH) {
+						return
+					}
+					nx := clamp(float64(ev.X/boxW)*w, 0, w)
+					ny := clamp(float64(ev.Y/boxH)*h, 0, h)
 					tool := store.TSTool.Peek()
 
 					switch tool {
 					case 0:
-						if ev.Kind == mui.PointerPress || (ev.Kind == mui.PointerMove && ev.Button >= 0) {
+						if ev.Kind == mui.PointerPress {
+							moving = true
+						}
+						if moving {
 							// Magnetic center snapping (±16px to horizontal/vertical centerlines)
-							if math.Abs(nx-960.0) <= 16.0 {
-								nx = 960.0
+							if math.Abs(nx-w/2) <= 16.0 {
+								nx = w / 2
 							}
-							if math.Abs(ny-540.0) <= 16.0 {
-								ny = 540.0
+							if math.Abs(ny-h/2) <= 16.0 {
+								ny = h / 2
 							}
 							store.TSPosX.Set(nx)
 							store.TSPosY.Set(ny)
 						}
-						if ev.Kind == mui.PointerPress || ev.Kind == mui.PointerRelease {
-							store.ApplyNativeFX("hydra")
+						if moving && ev.Kind == mui.PointerRelease {
+							moving = false
+							store.CommitPosition()
 						}
 
 					case 1:
 						if ev.Kind == mui.PointerPress {
 							bestIdx, bestDist := -1, 1e9
 							for i := 0; i < 4; i++ {
-								sx := float32(store.QuadCorners[i][0]/1920.0) * boxW
-								sy := float32(store.QuadCorners[i][1]/1080.0) * boxH
+								sx := float32(store.QuadCorners[i][0]/w) * boxW
+								sy := float32(store.QuadCorners[i][1]/h) * boxH
 								d := math.Hypot(float64(ev.X-sx), float64(ev.Y-sy))
 								if d < bestDist {
 									bestDist = d
@@ -203,8 +224,8 @@ func typesetCanvasAndCode(store *app.Store) {
 								cy := (store.QuadCorners[0][1] + store.QuadCorners[1][1] + store.QuadCorners[2][1] + store.QuadCorners[3][1]) / 4
 								dx, dy := nx-cx, ny-cy
 								for i := 0; i < 4; i++ {
-									store.QuadCorners[i][0] = clamp(store.QuadCorners[i][0]+dx, 0, 1920)
-									store.QuadCorners[i][1] = clamp(store.QuadCorners[i][1]+dy, 0, 1080)
+									store.QuadCorners[i][0] = clamp(store.QuadCorners[i][0]+dx, 0, w)
+									store.QuadCorners[i][1] = clamp(store.QuadCorners[i][1]+dy, 0, h)
 								}
 								store.ActiveHandle = 4
 							}
@@ -230,8 +251,8 @@ func typesetCanvasAndCode(store *app.Store) {
 							}
 							bestIdx, bestDist := 0, 1e9
 							for i, c := range corners {
-								sx := float32(c[0]/1920.0) * boxW
-								sy := float32(c[1]/1080.0) * boxH
+								sx := float32(c[0]/w) * boxW
+								sy := float32(c[1]/h) * boxH
 								d := math.Hypot(float64(ev.X-sx), float64(ev.Y-sy))
 								if d < bestDist {
 									bestDist = d
@@ -320,25 +341,26 @@ func typesetCanvasAndCode(store *app.Store) {
 							mui.Text(func() string {
 								return fmt.Sprintf("位置 \\pos(%.0f, %.0f)", store.TSPosX.Get(), store.TSPosY.Get())
 							}).Style(StyleMono)
-							mui.Button("居中 (960,540)").Style(StyleGhostBtn).OnClick(func() {
-								store.TSPosX.Set(960)
-								store.TSPosY.Set(540)
-								store.ApplyNativeFX("hydra")
+							mui.Button("移到画面中心").Style(StyleGhostBtn).OnClick(func() {
+								w, h := dimensions()
+								store.TSPosX.Set(w / 2)
+								store.TSPosY.Set(h / 2)
+								store.CommitPosition()
 							})
 						case 1:
-							mui.Text("拖拽四个紫色顶点贴合透视面，自动求解 \\frx / \\fry / \\frz").Style(StyleMuted)
+							mui.Text("拖动四个角，让字幕贴合画面").Style(StyleMuted)
 							mui.Button("应用透视").Style(StyleAccentBtn).OnClick(func() { store.CommitQuadPerspective() })
 						case 2:
-							mui.Text("拖拽绿色选框角点调整矩形遮罩 \\clip").Style(StyleMuted)
+							mui.Text("拖动四角调整遮罩").Style(StyleMuted)
 							mui.Button("应用遮罩").Style(StyleAccentBtn).OnClick(func() { store.CommitClipRect() })
 						case 3:
-							mui.Text("点击画面依次添加多边形顶点，生成矢量 \\clip").Style(StyleMuted)
+							mui.Text("沿轮廓逐点单击，至少选择三个点").Style(StyleMuted)
 							mui.Row().Style(s.Gap(6)).Children(func() {
 								mui.Button("清空").Style(StyleGhostBtn).OnClick(func() {
 									store.ClearVectorClip()
 									dragRev.Update(func(v int) int { return v + 1 })
 								})
-								mui.Button("写入矢量遮罩").Style(StyleAccentBtn).OnClick(func() { store.CommitVectorClip() })
+								mui.Button("应用遮罩").Style(StyleAccentBtn).OnClick(func() { store.CommitVectorClip() })
 							})
 						case 4:
 							mui.Text(func() string {
@@ -349,14 +371,14 @@ func typesetCanvasAndCode(store *app.Store) {
 							mui.Text(func() string {
 								return fmt.Sprintf("旋转 \\frz%.1f° · 原点 \\org(%.0f, %.0f)", store.FXRotateZ.Get(), store.TSOrgX.Get(), store.TSOrgY.Get())
 							}).Style(StyleMono)
-							mui.Button("写入旋转").Style(StyleAccentBtn).OnClick(func() {
+							mui.Button("应用旋转").Style(StyleAccentBtn).OnClick(func() {
 								store.CommitVisualRotateZ(store.FXRotateZ.Peek(), store.TSOrgX.Peek(), store.TSOrgY.Peek())
 							})
 						case 6:
 							mui.Text(func() string {
 								return fmt.Sprintf("缩放 \\fscx%.0f \\fscy%.0f", store.TSScaleX.Get(), store.TSScaleY.Get())
 							}).Style(StyleMono)
-							mui.Button("写入缩放").Style(StyleAccentBtn).OnClick(func() {
+							mui.Button("应用缩放").Style(StyleAccentBtn).OnClick(func() {
 								store.CommitVisualScale(store.TSScaleX.Peek(), store.TSScaleY.Peek())
 							})
 						}
@@ -366,10 +388,10 @@ func typesetCanvasAndCode(store *app.Store) {
 		},
 		func() {
 			mui.Column().Style(StylePane).Children(func() {
-				PaneHeader("ASS 标签代码", func() {
-					mui.Button("应用代码").Style(StyleAccentBtn).OnClick(func() {
+				PaneHeader("ASS 标签", func() {
+					mui.Button("应用标签").Style(StyleAccentBtn).OnClick(func() {
 						store.UpdateActiveText(store.EditText.Peek())
-						store.Notify("✓ 已更新排版标签代码")
+						store.Notify("已更新标签")
 					})
 				})
 				mui.TextArea(store.EditText).Style(
@@ -404,10 +426,10 @@ func updateClipCorner(r *[4]float64, corner int, x, y float64) {
 
 func nativeFXInspector(store *app.Store) {
 	mui.Column().Style(StyleInspectorPane).Children(func() {
-		PaneHeader("模板预览与 FX 工坊", nil)
+		PaneHeader("排版与特效", nil)
 
 		mui.Row().Style(s.Width(s.Fill), s.PaddingX(14), s.PaddingY(10), s.Background(ColCanvas)).Children(func() {
-			mui.Segmented(store.FXPanelTab, "参数", "动效", "模板", "体检").Label("FX 分组")
+			mui.Segmented(store.FXPanelTab, "参数", "动效", "模板", "检查").Label("FX 分组")
 		})
 		HairlineH()
 
@@ -422,28 +444,28 @@ func nativeFXInspector(store *app.Store) {
 						sliderRow("Z 轴旋转 \\frz", store.FXRotateZ, -180, 180, "%.0f°")
 						sliderRow("淡入 \\fad", store.FXFadeIn, 0, 1500, "%.0f ms")
 						sliderRow("淡出 \\fad", store.FXFadeOut, 0, 1500, "%.0f ms")
-						mui.Checkbox(store.FXGlowOn, "启用双层外发光 (Blur & Glow)")
+						mui.Checkbox(store.FXGlowOn, "双层外发光")
 					})
 					HairlineH()
 					mui.Row().Style(s.Width(s.Fill), s.Padding(14), s.Gap(8)).Children(func() {
-						mui.Button("写入参数 (HYDRA)").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("hydra") })
+						mui.Button("应用参数").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("hydra") })
 						mui.Button("仅淡入淡出").Style(StyleGhostBtn).OnClick(func() { store.ApplyNativeFX("fade") })
 					})
 					HairlineH()
 					mui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Gap(8)).Children(func() {
-						mui.Text("一键进阶 FX").Style(StyleSectionLabel)
+						mui.Text("常用特效").Style(StyleSectionLabel)
 						mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							mui.Button("Blur & Glow").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("glow") })
+							mui.Button("柔光").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("glow") })
 							mui.Button("逐字渐变").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("colorize") })
 						})
 						mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 							mui.Button("打字机").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("typewriter") })
-							mui.Button("RGB故障").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("rgb_glitch") })
-							mui.Button("卡拉OK星光").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("karaoke_sparkle") })
+							mui.Button("色彩分离").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("rgb_glitch") })
+							mui.Button("星光歌词").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("karaoke_sparkle") })
 						})
 						mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 							mui.Button("双语拆轨").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("split_bilingual") })
-							mui.Button("FBF烘焙").Style(StyleWarnBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("fbf") })
+							mui.Button("转为逐帧字幕").Style(StyleWarnBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("fbf") })
 						})
 					})
 
@@ -451,8 +473,8 @@ func nativeFXInspector(store *app.Store) {
 					// Dedicated AE-Grade Motion Easing Curve & Keyframe Studio
 					mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 						mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							mui.Text("AE 缓动曲线与关键帧动效").Style(StyleSectionLabel)
-							Pill("GPU 实时采样", ColAccent)
+							mui.Text("动画曲线").Style(StyleSectionLabel)
+							Pill("实时预览", ColAccent)
 						})
 						mui.Segmented(store.MotionCurveIdx, "疾出缓停", "弹性回弹", "缓入缓出", "线性").Label("缓动曲线")
 
@@ -500,25 +522,25 @@ func nativeFXInspector(store *app.Store) {
 						mui.Watch(store.MotionCurveIdx.Get, func(_, _ int) { curveBox.Repaint() })
 
 						mui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
-							mui.Text("0% 起点 (入场)").Style(s.FontSize(10), s.TextColor(ColAccent))
-							mui.Text("支持 \\t 分段过冲 / 回弹烘焙").Style(s.FontSize(10), s.TextColor(ColTextMuted))
-							mui.Text("100% 终点").Style(s.FontSize(10), s.TextColor(ColSuccess))
+							mui.Text("开始").Style(s.FontSize(10), s.TextColor(ColAccent))
+
+							mui.Text("结束").Style(s.FontSize(10), s.TextColor(ColSuccess))
 						})
 
 						sliderRow("动效时长", store.MotionDurMS, 120, 1000, "%.0f ms")
 					})
 					HairlineH()
 					mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {
-						mui.Text("一键写入 AE 级动效预设 (支持 Ctrl+Z 撤销)").Style(StyleSectionLabel)
+						mui.Text("入场效果").Style(StyleSectionLabel)
 						mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							mui.Button("弹性弹出").Tooltip("两段式过冲回弹缩放入场 (108% -> 100%)").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionElasticPop) })
-							mui.Button("电影推入").Tooltip("从下方柔滑移入并同步淡入").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionCinemaSlide) })
+							mui.Button("弹性弹出").Tooltip("放大后回弹到原始大小").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionElasticPop) })
+							mui.Button("电影推入").Tooltip("从下方移入并淡入").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionCinemaSlide) })
 						})
 						mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							mui.Button("焦外聚焦").Tooltip("高斯模糊 \\blur 由虚化到清晰锐利").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionFocusPull) })
-							mui.Button("缓停缩放").Tooltip("电影片头轻柔缓停缩放").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionSmoothZoom) })
+							mui.Button("焦外聚焦").Tooltip("从模糊到清晰").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionFocusPull) })
+							mui.Button("缓停缩放").Tooltip("逐渐放慢缩放速度").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionSmoothZoom) })
 						})
-						mui.Button("片名扩字距 (Tracking In)").Tooltip("电影主标题级字间距 \\fsp 缓动展开").Style(StyleGhostBtn, s.Width(s.Fill)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionLetterTrack) })
+						mui.Button("展开字距").Tooltip("逐渐拉开字符间距").Style(StyleGhostBtn, s.Width(s.Fill)).OnClick(func() { store.ApplyAEMotionPreset(fx.MotionLetterTrack) })
 					})
 
 				case 2:
@@ -528,20 +550,20 @@ func nativeFXInspector(store *app.Store) {
 				case 3:
 					mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 						mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							mui.Text("字幕圈规范与滤镜体检").Style(StyleSectionLabel)
+							mui.Text("字幕兼容性").Style(StyleSectionLabel)
 							mui.Dynamic(func() {
 								iss := store.FansubIssues.Get()
 								if len(iss) == 0 {
-									Pill("全部规范通过", ColSuccess)
+									Pill("未发现问题", ColSuccess)
 								} else {
 									Pill(fmt.Sprintf("%d 项建议", len(iss)), ColWarning)
 								}
 							})
 						})
-						mui.Text(store.ModCSRIStatus).Style(s.FontSize(11), s.TextColor(ColTextMuted))
+
 						mui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							mui.Button("一键体检修复").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.RunFansubAutoFix() })
-							mui.Button("Mod→libass 转译").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.TranspileModForLibass() })
+							mui.Button("修复常见问题").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.RunFansubAutoFix() })
+							mui.Button("转换为 libass 标签").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.TranspileModForLibass() })
 						})
 						mui.Dynamic(func() {
 							iss := store.FansubIssues.Get()
@@ -561,27 +583,28 @@ func nativeFXInspector(store *app.Store) {
 					})
 					HairlineH()
 					mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-						mui.Text("多模态 AI 副驾驶").Style(StyleSectionLabel)
-						mui.Button("VLM 看图自动打屏幕字").Style(StyleAccentBtn, s.Width(s.Fill)).OnClick(func() {
+						mui.Text("AI 辅助").Style(StyleSectionLabel)
+						mui.Text("所选文字或当前画面会发送到转写页设置的 AI 服务。").Style(StyleMuted)
+						mui.Button("识别画面文字").Style(StyleAccentBtn, s.Width(s.Fill)).OnClick(func() {
 							store.RunVLMSignTypeset()
 						})
-						mui.Button("AI 语义润色 & 控语速").Style(StyleGhostBtn, s.Width(s.Fill)).OnClick(func() {
+						mui.Button("润色所选字幕").Style(StyleGhostBtn, s.Width(s.Fill)).OnClick(func() {
 							store.RunLLMPolishSelected()
 						})
 					})
 					HairlineH()
 					mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-						mui.Text("工程质量校对").Style(StyleSectionLabel)
+						mui.Text("字幕检查").Style(StyleSectionLabel)
 						mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							mui.Button("中英双语对齐合并").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.BilingualModalOpen.Set(true) })
-							mui.Button("断句/去标点小工具").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.PolishModalOpen.Set(true) })
+							mui.Button("合并双语字幕").Style(StyleAccentBtn, s.Grow(1)).OnClick(func() { store.BilingualModalOpen.Set(true) })
+							mui.Button("整理字幕").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.PolishModalOpen.Set(true) })
 						})
 						mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							mui.Button("Sushi 声纹对轴").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("sushi") })
-							mui.Button("SFNT 缺字诊断").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("fonts") })
+							mui.Button("按音轨对轴").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("sushi") })
+							mui.Button("检查缺字").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { store.ApplyNativeFX("fonts") })
 						})
 						mui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							mui.Button("打包导出字体").Tooltip("收集工程所需 TTF/OTF 字体并生成清单至 exports/fonts_pack").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
+							mui.Button("打包字体").Tooltip("将字体和清单保存到 exports/fonts_pack").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() {
 								_, _ = store.ExportCollectedFonts("exports/fonts_pack", false)
 							})
 							mui.Button("导出透明 PNG").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { _, _ = store.ExportTransparentSubPNG("exports") })

@@ -4,12 +4,12 @@ package app
 import (
 	"errors"
 	"fmt"
-	"github.com/subforge/subforge/internal/ass"
-	"github.com/subforge/subforge/internal/fx"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/subforge/subforge/internal/ass"
+	"github.com/subforge/subforge/internal/fx"
 	"github.com/subforge/subforge/internal/media"
 	"github.com/subforge/subforge/internal/pgs"
 )
@@ -29,7 +29,7 @@ var (
 		{Name: "所有文件 (*.*)", Pattern: "*.*"},
 	}
 	SubtitleFileFilters = []FileFilter{
-		{Name: "字幕文件 (*.ass;*.ssa;*.srt;*.vtt;*.lrc;*.sup)", Pattern: "*.ass;*.ssa;*.srt;*.vtt;*.lrc;*.sup;*.txt"},
+		{Name: "字幕文件 (*.ass;*.ssa;*.srt;*.vtt;*.lrc;*.sup)", Pattern: "*.ass;*.ssa;*.srt;*.vtt;*.lrc;*.sup"},
 		{Name: "所有文件 (*.*)", Pattern: "*.*"},
 	}
 	SUPFileFilters = []FileFilter{
@@ -63,9 +63,32 @@ func (s *Store) BrowseOpenSubtitle() {
 	s.HandleDroppedFiles([]string{path})
 }
 
+// 用户取消选择或文件读取失败时保留输入内容。
+func (s *Store) BrowseSubtitleForImport() {
+	path, err := OpenFileDialog("打开字幕", SubtitleFileFilters)
+	if err != nil {
+		if !errors.Is(err, ErrDialogCancelled) {
+			s.Notify(err.Error())
+		}
+		return
+	}
+	s.IOImportPath.Set(path)
+	if strings.EqualFold(filepath.Ext(path), ".sup") {
+		err = s.InspectExternalSUP(path)
+		if err != nil {
+			s.Notify("无法检查蓝光字幕 · " + err.Error())
+		}
+	} else {
+		_, _, err = s.ImportSubtitleFromFile(path)
+	}
+	if err == nil {
+		s.IOModalOpen.Set(false)
+	}
+}
+
 // BrowseOpenBilingualSecond chooses the secondary subtitle file for bilingual auto-alignment & merge.
 func (s *Store) BrowseOpenBilingualSecond() {
-	path, err := OpenFileDialog("选择第二语种字幕文件 (英文/日文/中文)", SubtitleFileFilters)
+	path, err := OpenFileDialog("选择第二份字幕", SubtitleFileFilters)
 	if err != nil {
 		if !errors.Is(err, ErrDialogCancelled) {
 			s.Notify(err.Error())
@@ -73,7 +96,7 @@ func (s *Store) BrowseOpenBilingualSecond() {
 		return
 	}
 	s.BilingFileB.Set(path)
-	s.Notify("已选择第二语种字幕: " + filepath.Base(path))
+	s.Notify("已选择字幕 · " + filepath.Base(path))
 }
 
 // BrowseSaveExportSubtitle chooses an output path for ASS/SRT/VTT/LRC/TXT export in the I/O modal.
@@ -95,7 +118,7 @@ func (s *Store) BrowseSaveExportSubtitle() {
 	if base == "" {
 		base = "subforge_out"
 	}
-	path, err := SaveFileDialog("选择字幕导出路径", base+ext, ext, SubtitleFileFilters)
+	path, err := SaveFileDialog("导出字幕", base+ext, ext, []FileFilter{{Name: strings.ToUpper(ext[1:]) + " 文件 (*" + ext + ")", Pattern: "*" + ext}})
 	if err != nil {
 		if !errors.Is(err, ErrDialogCancelled) {
 			s.Notify(err.Error())
@@ -130,7 +153,7 @@ func (s *Store) BrowseExportSUP(alsoWriteScenarist bool) {
 // 在界面线程冻结字幕和参数。编码器拥有独立渲染器，避免阻塞播放与编辑。
 func (s *Store) StartMastering(path string, bundle, autoFix bool) {
 	if s.ExportBusy.Peek() {
-		s.Notify("已有导出任务运行中")
+		s.Notify("正在导出，请稍候")
 		return
 	}
 	s.FlushActiveEdit()
@@ -140,7 +163,7 @@ func (s *Store) StartMastering(path string, bundle, autoFix bool) {
 	opt := s.CurrentPGOptions(autoFix)
 	s.ExportBusy.Set(true)
 	s.ExportProgress.Set(0)
-	s.ExportProgressText.Set("正在编码并校验母版…")
+	s.ExportProgressText.Set("正在检查母版…")
 	s.SUPReport.Set(nil)
 	s.SUPDisplaySets = nil
 	go func() {
@@ -159,7 +182,7 @@ func (s *Store) StartMastering(path string, bundle, autoFix bool) {
 				s.setMasteringReport(sets, rep, opt)
 			}
 			if err != nil {
-				s.Notify("母版任务失败：" + err.Error())
+				s.Notify("无法生成母版 · " + err.Error())
 				return
 			}
 			if path != "" {
@@ -174,14 +197,14 @@ func (s *Store) StartMastering(path string, bundle, autoFix bool) {
 				return
 			}
 			if !current || rep == nil {
-				s.Notify("校验结果已失效，请重新校验")
+				s.Notify("字幕或设置已更改，请重新检查母版")
 				return
 			}
 			if !rep.Passed {
-				s.Notify(fmt.Sprintf("校验未通过 · %d 项问题", len(rep.Issues)))
+				s.Notify(fmt.Sprintf("仍有 %d 项需要处理", len(rep.Issues)))
 				return
 			}
-			s.Notify(fmt.Sprintf("校验通过 · 峰值 %d kbps", rep.PeakBitrateKbps))
+			s.Notify(fmt.Sprintf("检查通过 · 峰值 %d kbps", rep.PeakBitrateKbps))
 		})
 	}()
 }
@@ -224,7 +247,7 @@ func writeMaster(supPath string, alsoWriteScenarist bool, sets []pgs.DisplaySet,
 		return err
 	}
 	if !rep.Passed {
-		return fmt.Errorf("母版校验未通过，发现 %d 项问题", len(rep.Issues))
+		return fmt.Errorf("还有 %d 项问题，母版未导出", len(rep.Issues))
 	}
 	supF, err := os.Create(supPath)
 	if err != nil {
@@ -262,7 +285,7 @@ func writeMaster(supPath string, alsoWriteScenarist bool, sets []pgs.DisplaySet,
 func (s *Store) chooseReferenceAudio() {
 	dst := s.realAudio()
 	if dst == nil {
-		s.Notify("请先打开目标视频及音轨")
+		s.Notify("打开带音轨的视频后，就可以按音轨对轴")
 		return
 	}
 	path, err := OpenFileDialog("选择字幕原片的音频或视频", append([]FileFilter{{Name: "音频", Pattern: "*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg"}}, VideoFileFilters...))
@@ -274,7 +297,7 @@ func (s *Store) chooseReferenceAudio() {
 	}
 	s.FlushActiveEdit()
 	doc, version := s.Doc, s.Doc.Version
-	s.Notify("正在计算原片到当前视频的时间偏移")
+	s.Notify("正在对比两条音轨…")
 	go func() {
 		src, err := media.ExtractPCM16kMono(path)
 		shift, confidence := fx.ComputeAudioShiftMS(src, dst.Samples, dst.SampleRate, 2)
@@ -288,7 +311,7 @@ func (s *Store) chooseReferenceAudio() {
 				return
 			}
 			if confidence < 0.3 {
-				s.Notify("音轨相似度不足，未应用偏移")
+				s.Notify("两条音轨差异较大，字幕时间保持不变")
 				return
 			}
 			if shift != 0 {

@@ -54,27 +54,27 @@ func BilingualPresetCatalog() []BilingualPresetInfo {
 	return []BilingualPresetInfo{
 		{
 			ID: PresetZHTopENBot, Name: "上中下英",
-			Description: "主中文纯白微描边居上，副英文亮土黄(#F2C96B)微描边居下，含花字/特效/翻译/歌词/卡拉OK全套样式",
+			Description:  "白色中文在上，金色英语在下",
 			PrimaryStyle: "Default", SecondaryStyle: "Secondary_EN", ZHOnTop: true,
 		},
 		{
 			ID: PresetZHTopJABot, Name: "上中下日",
-			Description: "主中文纯白微描边居上，副日文亮土黄(#F2C96B)微描边居下，适配番剧日影双语母版",
+			Description:  "白色中文在上，金色日语在下",
 			PrimaryStyle: "Default", SecondaryStyle: "Secondary_JA", ZHOnTop: true,
 		},
 		{
 			ID: PresetENTopZHBot, Name: "上英下中",
-			Description: "英文亮土黄(#F2C96B)居上，主中文纯白微描边居下，适合美剧与纪录片双语",
+			Description:  "金色英语在上，白色中文在下",
 			PrimaryStyle: "Default", SecondaryStyle: "Secondary_EN", ZHOnTop: false,
 		},
 		{
 			ID: PresetJATopZHBot, Name: "上日下中",
-			Description: "日文亮土黄(#F2C96B)居上，主中文纯白微描边居下，适合原声日语精听字幕",
+			Description:  "金色日语在上，白色中文在下",
 			PrimaryStyle: "Default", SecondaryStyle: "Secondary_JA", ZHOnTop: false,
 		},
 		{
 			ID: PresetZHTopOtherBot, Name: "上中下外 (通用)",
-			Description: "主中文纯白居上，其他任意外语(韩/法/德/西等)默认亮土黄(#F2C96B)微描边居下",
+			Description:  "白色中文在上，金色外语在下",
 			PrimaryStyle: "Default", SecondaryStyle: "Secondary_Other", ZHOnTop: true,
 		},
 	}
@@ -518,7 +518,7 @@ func ASSTagPresetCatalog() []ASSTagPreset {
 		{ID: "fancy_neon", Category: TagCatFancy, Name: "霓虹柔光花字", StyleName: "Sign_Fancy", Description: "纯白字芯 + 天蓝外发光柔焦 + 柔和淡入淡出", SampleText: "霓虹柔光 · SUBFORGE", TagSnippet: `{\an5\pos(960,260)\b1\bord2.6\shad0\blur2.4\1c&HFFFFFF&\3c&HF8BD38&\fad(180,180)}`},
 		{ID: "fancy_gold", Category: TagCatFancy, Name: "鎏金标题花字", StyleName: "Sign_Fancy", Description: "亮土金主色 + 宽字距 + 深炭立体阴影", SampleText: "第一章 · 星辰大海", TagSnippet: `{\an5\pos(960,300)\b1\fsp3\bord2.2\shad1.6\blur0.8\1c&H6BC9F2&\3c&H1A1410&\4c&H58000000&\fad(220,220)}`},
 		{ID: "fancy_pop", Category: TagCatFancy, Name: "弹性弹出花字", StyleName: "Sign_Fancy", Description: "60%→108%→100% 弹性缩放进场招牌字（用 \\fscx/\\fscy 防抖）", SampleText: "高能预警！", TagSnippet: `{\an5\pos(960,240)\b1\bord2.2\shad0.8\blur0.8\fscx60\fscy60\t(0,180,\fscx108\fscy108)\t(180,280,\fscx100\fscy100)}`},
-		{ID: "fancy_variety", Category: TagCatFancy, Name: "综艺倾角贴纸", StyleName: "Sign_Fancy", Description: "微倾 -4° 亮土黄粗体 + 白边立体阴影", SampleText: "全场爆笑名场面", TagSnippet: `{\an5\pos(960,220)\b1\frz-4\bord3.2\shad2.0\blur0.6\1c&H6BC9F2&\3c&HFFFFFF&\4c&H4810141A&}`},
+		{ID: "fancy_variety", Category: TagCatFancy, Name: "综艺倾角贴纸", StyleName: "Sign_Fancy", Description: "微倾 -4° 金色粗体 + 白边立体阴影", SampleText: "全场爆笑名场面", TagSnippet: `{\an5\pos(960,220)\b1\frz-4\bord3.2\shad2.0\blur0.6\1c&H6BC9F2&\3c&HFFFFFF&\4c&H4810141A&}`},
 		{ID: "fancy_sakura", Category: TagCatFancy, Name: "樱花柔粉双层花字", StyleName: "Sign_Fancy", Description: "动画番剧常用纯白字芯 + 樱花粉柔焦外描边", SampleText: "四月的风轻轻吹过", TagSnippet: `{\an5\pos(960,260)\b1\bord2.8\shad0.8\blur2.2\1c&HFFFFFF&\3c&HB48CFF&\4c&H50402040&\fad(200,200)}`},
 
 		// VSFilterMod 扩展特效 (内置 Mod 引擎原生支持免 DLL 实时预览 & 蓝光 SUP 导出)
@@ -541,16 +541,16 @@ func ASSTagPresetCatalog() []ASSTagPreset {
 		// 翻译 & 双语 (TL Note & Bilingual)
 		{ID: "tl_top_note", Category: TagCatTLNote, Name: "顶部翻译注释", StyleName: "Note_TL", Description: "顶部居中【注】小字微描边，不遮挡主字幕", SampleText: "【注】此处为日语双关语，原意指盛夏蝉鸣", TagSnippet: `{\an8\pos(960,44)\fs34\bord1.4\shad0.5\blur0.6\1c&HF2F6FA&\fad(150,150)}`},
 		{ID: "tl_corner_note", Category: TagCatTLNote, Name: "左上角译注", StyleName: "Note_TL", Description: "左上角淡雅贴注，适配名词科普与梗解释", SampleText: "※ 203 nits 为 HDR10 字幕参考白亮度标准", TagSnippet: `{\an7\pos(60,48)\fs30\bord1.2\shad0.5\alpha&H18&\1c&HF2F6FA&\fad(150,150)}`},
-		{ID: "tl_bilingual_inline", Category: TagCatTLNote, Name: "单行双语精排 (中白+外亮土黄)", StyleName: "Default", Description: "自动按中文纯白微描边 + 外语亮土黄(#F2C96B)微描边格式化", SampleText: "今晚的月色真美\nThe moon is beautiful tonight.", TagSnippet: `{\1c&HFFFFFF&\bord1.6}\N{\fs36\1c&H6BC9F2&\bord1.4}`},
-		{ID: "tl_speaker_bar", Category: TagCatTLNote, Name: "人物/头衔条注释", StyleName: "Note_TL", Description: "左侧对齐简洁人物名 + 亮土黄身份副标", SampleText: "神崎 凛 · 首席调色师", TagSnippet: `{\an1\pos(84,960)\b1\fs36\bord1.6\shad0.7\blur0.5\1c&HFFFFFF&\fad(160,160)}`},
+		{ID: "tl_bilingual_inline", Category: TagCatTLNote, Name: "双语同轨", StyleName: "Default", Description: "自动按中文纯白微描边 + 外语金色微描边格式化", SampleText: "今晚的月色真美\nThe moon is beautiful tonight.", TagSnippet: `{\1c&HFFFFFF&\bord1.6}\N{\fs36\1c&H6BC9F2&\bord1.4}`},
+		{ID: "tl_speaker_bar", Category: TagCatTLNote, Name: "人物/头衔条注释", StyleName: "Note_TL", Description: "左侧对齐简洁人物名 + 金色身份副标", SampleText: "神崎 凛 · 首席调色师", TagSnippet: `{\an1\pos(84,960)\b1\fs36\bord1.6\shad0.7\blur0.5\1c&HFFFFFF&\fad(160,160)}`},
 
 		// 歌词 (Lyrics)
 		{ID: "lyrics_top_fade", Category: TagCatLyrics, Name: "顶部淡入歌词 (中文纯白)", StyleName: "Lyrics_CN", Description: "顶部居中纯白微描边歌词 + 260ms 淡入淡出", SampleText: "穿越漫长黑夜 终将迎来黎明", TagSnippet: `{\an8\bord1.5\shad0.6\blur0.9\1c&HFFFFFF&\fad(260,260)}`},
-		{ID: "lyrics_foreign", Category: TagCatLyrics, Name: "外语/日语歌词 (亮土黄)", StyleName: "Lyrics_Foreign", Description: "顶部外语原词亮土黄(#F2C96B)微描边 + 淡入淡出", SampleText: "長い夜を越えて 夜明けが来る", TagSnippet: `{\an8\bord1.3\shad0.5\blur0.8\1c&H6BC9F2&\fad(260,260)}`},
+		{ID: "lyrics_foreign", Category: TagCatLyrics, Name: "外语/日语歌词 (金色)", StyleName: "Lyrics_Foreign", Description: "顶部外语原词金色微描边 + 淡入淡出", SampleText: "長い夜を越えて 夜明けが来る", TagSnippet: `{\an8\bord1.3\shad0.5\blur0.8\1c&H6BC9F2&\fad(260,260)}`},
 		{ID: "lyrics_dissolve", Category: TagCatLyrics, Name: "雾化飘散歌词", StyleName: "Lyrics_CN", Description: "结尾柔焦羽化消散效果", SampleText: "星屑のように消えてゆく", TagSnippet: `{\an8\bord1.5\shad0.6\blur0.8\fad(220,420)\t(1800,2600,\blur4.5\alpha&HFF&)}`},
 
 		// 卡拉OK (Karaoke)
-		{ID: "karaoke_kf_smooth", Category: TagCatKaraoke, Name: "平滑扫色卡拉OK (\\kf)", StyleName: "Karaoke_Main", Description: "自动按时长逐字注入 \\kf 平滑渐变扫色（亮土黄高亮）", SampleText: "夜空に咲く光の粒", TagSnippet: `{\an8\bord1.8\shad0.8\blur0.8\1c&H6BC9F2&\2c&HFFFFFF&\fad(160,160)}`},
+		{ID: "karaoke_kf_smooth", Category: TagCatKaraoke, Name: "平滑扫色卡拉OK (\\kf)", StyleName: "Karaoke_Main", Description: "自动按时长逐字注入 \\kf 平滑渐变扫色（金色高亮）", SampleText: "夜空に咲く光の粒", TagSnippet: `{\an8\bord1.8\shad0.8\blur0.8\1c&H6BC9F2&\2c&HFFFFFF&\fad(160,160)}`},
 		{ID: "karaoke_k_step", Category: TagCatKaraoke, Name: "逐字跳变卡拉OK (\\k)", StyleName: "Karaoke_Main", Description: "自动按时长逐字注入 \\k 精准节拍跳变", SampleText: "一闪一闪亮晶晶", TagSnippet: `{\an8\bord1.8\shad0.8\blur0.6\1c&H6BC9F2&\2c&HFFFFFF&\fad(160,160)}`},
 		{ID: "karaoke_ko_outline", Category: TagCatKaraoke, Name: "描边点亮卡拉OK (\\ko)", StyleName: "Karaoke_Main", Description: "自动注入 \\ko 描边渐亮扫色特效", SampleText: "君の名を呼ぶ声", TagSnippet: `{\an8\bord2.4\shad0.8\blur1.2\1c&HFFFFFF&\2c&H6BC9F2&\3c&H6BC9F2&\fad(160,160)}`},
 	}

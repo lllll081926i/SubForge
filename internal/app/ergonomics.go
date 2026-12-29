@@ -160,7 +160,7 @@ func (s *Store) InsertNewLineAfterActive() {
 		s.SelectedSet.Add(newID)
 		s.SelectEvent(newID)
 	}
-	s.Notify("已新建字幕行（直接输入文本，Ctrl+Enter 确认下一行）")
+	s.Notify("已插入字幕")
 }
 
 // SetActiveLineStyle updates the selected event's (or multi-selected events') ASS Style with Undo.

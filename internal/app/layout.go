@@ -224,13 +224,17 @@ func (s *Store) ApplyLayoutPreset(preset string) {
 		cfg.TimingTopPct = 62
 	}
 	s.Layout.Apply(cfg)
-	_ = s.Layout.Save()
-	s.Notify("🧩 已切换布局预设: " + preset + "（所有分隔线均支持鼠标拖拽调整，双击还原）")
+	if err := s.Layout.Save(); err != nil {
+		s.Notify("无法保存布局 · " + err.Error())
+	}
 }
 
 // ResetLayout restores the default layout and persists it.
 func (s *Store) ResetLayout() {
 	s.Layout.Apply(DefaultLayoutConfig())
-	_ = s.Layout.Save()
-	s.Notify("↺ 已重置全部工作区面板布局为默认比例")
+	if err := s.Layout.Save(); err != nil {
+		s.Notify("无法保存布局 · " + err.Error())
+		return
+	}
+	s.Notify("已恢复默认布局")
 }

@@ -10,10 +10,25 @@ import (
 	"github.com/subforge/subforge/internal/ass"
 )
 
-// RunShiftTimes executes Aegisub's Shift Times dialog (Ctrl+I) inside an undoable transaction.
+func (s *Store) ValidShiftAmount() bool {
+	n, err := strconv.ParseInt(strings.TrimSpace(s.ShiftAmount.Get()), 10, 32)
+	return err == nil && n > 0
+}
+
 func (s *Store) RunShiftTimes() int {
-	deltaMS, _ := strconv.ParseInt(strings.TrimSpace(s.ShiftDeltaMS.Peek()), 10, 64)
-	deltaFrames, _ := strconv.ParseInt(strings.TrimSpace(s.ShiftDeltaFrames.Peek()), 10, 64)
+	if !s.ValidShiftAmount() {
+		return 0
+	}
+	s.FlushActiveEdit()
+	deltaMS, _ := strconv.ParseInt(strings.TrimSpace(s.ShiftAmount.Peek()), 10, 32)
+	var deltaFrames int64
+	if s.ShiftUnit.Peek() == 1 {
+		deltaFrames, deltaMS = deltaMS, 0
+	}
+	if s.ShiftSelMode.Peek() != "all" && len(s.ActiveTargetIDs()) == 0 {
+		s.Notify("先选择要调整的字幕")
+		return 0
+	}
 	opts := ass.ShiftTimesOptions{
 		DeltaMS:       deltaMS,
 		DeltaFrames:   deltaFrames,
@@ -25,14 +40,14 @@ func (s *Store) RunShiftTimes() int {
 	}
 	moved := 0
 	s.mu.Lock()
-	_ = s.History.Commit(s.Doc, "批量偏移时间轴 (Shift Times)", func(d *ass.Document) error {
+	_ = s.History.Commit(s.Doc, "调整字幕时间", func(d *ass.Document) error {
 		moved = ass.ShiftTimes(d, opts)
 		return nil
 	})
 	s.mu.Unlock()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("⏱ 时间偏移完成：已更新 %d 行字幕", moved))
+	s.Notify(fmt.Sprintf("已调整 %d 行字幕", moved))
 	return moved
 }
 
@@ -56,14 +71,14 @@ func (s *Store) RunTimingPostProcessor() ass.TPPReport {
 	}
 	var rep ass.TPPReport
 	s.mu.Lock()
-	_ = s.History.Commit(s.Doc, "Aegisub 时间轴后处理 (TPP)", func(d *ass.Document) error {
+	_ = s.History.Commit(s.Doc, "微调时间轴", func(d *ass.Document) error {
 		rep = ass.TimingPostProcess(d, opts)
 		return nil
 	})
 	s.mu.Unlock()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 时间轴后处理完成：前导 %d · 后延 %d · 桥接间隙 %d · 关键帧吸附 %d",
+	s.Notify(fmt.Sprintf("提前 %d 处，延后 %d 处，消除 %d 处间隔，吸附 %d 处",
 		rep.LeadInAdjusted, rep.LeadOutAdjusted, rep.AdjacentBridged, rep.KeyframesSnapped))
 	return rep
 }
@@ -84,7 +99,7 @@ func (s *Store) RunResampleResolution() ass.ResampleReport {
 	s.CheckVideoScriptSync()
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 分辨率重采样完成：%s → %s（缩放 %d 样式 / %d 含标签行）",
+	s.Notify(fmt.Sprintf("%s → %s · 已调整 %d 个样式和 %d 行字幕",
 		rep.SrcRes, rep.DstRes, rep.StylesScaled, rep.EventsTouched))
 	return rep
 }
@@ -117,7 +132,7 @@ func (s *Store) RunSelectLines() (int, error) {
 	if len(ids) > 0 {
 		s.SelectEvent(ids[0])
 	}
-	s.Notify(fmt.Sprintf("✓ 条件选行完成：已选中 %d 行字幕", len(ids)))
+	s.Notify(fmt.Sprintf("已选中 %d 行", len(ids)))
 	return len(ids), nil
 }
 
@@ -136,17 +151,18 @@ func (s *Store) JoinSelectedLines(keepFirst bool) int {
 	})
 	s.mu.Unlock()
 	if removed == 0 {
-		s.Notify("请先按住 Shift/Ctrl 选中至少 2 行再合并")
+		s.Notify("选择两行以上即可合并")
 		return 0
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("✓ 已合并 %d 行字幕", removed+1))
+	s.Notify(fmt.Sprintf("已合并 %d 行字幕", removed+1))
 	return removed
 }
 
 // OpenTranslationAssistant initializes Aegisub's line-by-line Translation Assistant modal.
 func (s *Store) OpenTranslationAssistant() {
+	s.FlushActiveEdit()
 	_, ev := s.Doc.FindEventByID(s.SelectedID.Peek())
 	if ev != nil {
 		s.TransOriginal.Set(ass.StripTags(ev.RawText))
@@ -160,34 +176,42 @@ func (s *Store) OpenTranslationAssistant() {
 func (s *Store) CommitTranslationAndNext() {
 	draft := strings.TrimSpace(s.TransDraft.Peek())
 	id := s.SelectedID.Peek()
-	if draft != "" {
-		s.mu.Lock()
-		_ = s.History.Commit(s.Doc, "翻译助手提交译文", func(d *ass.Document) error {
-			if _, ev := d.FindEventByID(id); ev != nil {
-				prefix := ""
-				if strings.HasPrefix(ev.RawText, "{") {
-					if end := strings.IndexByte(ev.RawText, '}'); end > 0 {
-						prefix = ev.RawText[:end+1]
-					}
-				}
-				if s.TransKeepBilingual.Peek() {
-					origPlain := ass.StripTags(ev.RawText)
-					ev.RawText = prefix + draft + `\N{\fs36}` + origPlain
-				} else {
-					ev.RawText = prefix + draft
+	if draft == "" {
+		return
+	}
+	s.FlushActiveEdit()
+	s.mu.Lock()
+	_ = s.History.Commit(s.Doc, "翻译助手提交译文", func(d *ass.Document) error {
+		if _, ev := d.FindEventByID(id); ev != nil {
+			prefix := ""
+			if strings.HasPrefix(ev.RawText, "{") {
+				if end := strings.IndexByte(ev.RawText, '}'); end > 0 {
+					prefix = ev.RawText[:end+1]
 				}
 			}
-			return nil
-		})
-		s.mu.Unlock()
-		s.RefreshDerived()
-	}
+			if s.TransKeepBilingual.Peek() {
+				origPlain := ass.StripTags(ev.RawText)
+				ev.RawText = prefix + draft + `\N{\fs36}` + origPlain
+			} else {
+				ev.RawText = prefix + draft
+			}
+		}
+		return nil
+	})
+	s.mu.Unlock()
+	s.RefreshDerived()
 	s.SelectRelativeEvent(1)
+	if s.SelectedID.Peek() == id {
+		s.TransDraft.Set("")
+		s.TransModalOpen.Set(false)
+		s.Notify("已译完最后一句")
+		return
+	}
 	if _, nextEv := s.Doc.FindEventByID(s.SelectedID.Peek()); nextEv != nil {
 		s.TransOriginal.Set(ass.StripTags(nextEv.RawText))
 		s.TransDraft.Set("")
 	}
-	s.Notify("🌐 已提交译文并自动跳转下一行")
+	s.Notify("已更新译文")
 }
 
 // CommitVisualRotateZ updates \frz and optional \org(ox,oy) from the interactive Rotate tool.
@@ -209,7 +233,7 @@ func (s *Store) CommitVisualRotateZ(angleDeg, orgX, orgY float64) {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("↻ 已写入旋转: \\frz%.1f \\org(%.0f,%.0f)", angleDeg, orgX, orgY))
+	s.Notify(fmt.Sprintf("已旋转 %.1f° · 中心 %.0f, %.0f", angleDeg, orgX, orgY))
 }
 
 // CommitVisualScale updates \fscx and \fscy from the interactive Visual Scale tool.
@@ -237,5 +261,38 @@ func (s *Store) CommitVisualScale(scaleX, scaleY float64) {
 	}
 	s.RefreshDerived()
 	s.RefreshVideoFrame()
-	s.Notify(fmt.Sprintf("⤢ 已写入缩放: \\fscx%.1f\\fscy%.1f", scaleX, scaleY))
+	s.Notify(fmt.Sprintf("已缩放 · 水平 %.1f%%，垂直 %.1f%%", scaleX, scaleY))
+}
+
+// 拖动只更新位置。松开时将整次移动记为一次编辑。
+func (s *Store) CommitPosition() {
+	s.FlushActiveEdit()
+	args := fmt.Sprintf("(%.0f,%.0f)", s.TSPosX.Peek(), s.TSPosY.Peek())
+	ids := s.ActiveTargetIDs()
+	updates := make(map[uint64]string)
+	for _, ev := range s.Doc.Events {
+		if !ids[ev.ID] || ev.IsComment {
+			continue
+		}
+		text := ass.SetOrReplaceTag(ev.RawText, "pos", args)
+		if text != ev.RawText {
+			updates[ev.ID] = text
+		}
+	}
+	if len(updates) == 0 {
+		return
+	}
+	_ = s.History.Commit(s.Doc, "移动字幕", func(d *ass.Document) error {
+		for _, ev := range d.Events {
+			if text, ok := updates[ev.ID]; ok {
+				ev.RawText = text
+			}
+		}
+		return nil
+	})
+	if text, ok := updates[s.SelectedID.Peek()]; ok {
+		s.EditText.Set(text)
+	}
+	s.RefreshDerived()
+	s.RefreshVideoFrame()
 }
