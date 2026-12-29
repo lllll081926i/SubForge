@@ -33,15 +33,15 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	if !tester.HasText("字幕列表") {
 		t.Fatalf("expected Timing Studio subtitle grid header")
 	}
-	if !tester.HasText("视频预览") {
-		t.Fatalf("expected video preview header in Timing Studio")
+	if !tester.HasText("视频") || !tester.HasText("音频") {
+		t.Fatal("打轴顶栏缺少视频或音频菜单")
 	}
 
 	// 2. Switch to Typesetting & Template Preview Studio: verify live non-destructive preview + HDR/SDR + native FX
 	store.ActiveTab.Set(1)
 	tester.Frame()
-	if !tester.HasText("排版画布") {
-		t.Fatalf("expected Typesetting Studio canvas header")
+	if !tester.HasText("矩形遮罩") {
+		t.Fatal("排版顶栏缺少画布工具")
 	}
 	if !tester.HasText("渲染方式") {
 		t.Fatalf("expected built-in VSFilterMod engine panel in Typeset Studio")
@@ -94,8 +94,8 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	// 3. Switch to Scenarist SUP Mastering Studio and trigger Auto-Fix
 	store.ActiveTab.Set(2)
 	tester.Frame()
-	if !tester.HasText("母版设置") {
-		t.Fatalf("expected Scenarist Mastering Studio header")
+	if !tester.HasText("Scenarist") {
+		t.Fatal("母版顶栏缺少输出规格")
 	}
 	if err := tester.Click("优化码率"); err != nil {
 		t.Fatalf("click Scenarist Auto-Fix failed: %v", err)
@@ -112,7 +112,7 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	// 4. Switch to Local ASR & AI-Native Studio, verify Qwen3-ASR + live embedded MCP Server!
 	store.ActiveTab.Set(3)
 	tester.Frame()
-	if !tester.HasText("语音转写") || !tester.HasText("选择视频…") || tester.HasText("开始转写") || tester.HasText("添加到字幕") {
+	if !tester.HasText("本机离线") || !tester.HasText("选择视频…") || tester.HasText("开始转写") || tester.HasText("添加到字幕") {
 		t.Fatal("没有真实音轨时应提供选择视频入口")
 	}
 	if err := tester.Click("连接设置"); err != nil || !tester.HasText("启动 MCP") {

@@ -12,24 +12,15 @@ import (
 	"github.com/subforge/subforge/internal/ass"
 )
 
-func asrStudioView(store *app.Store) {
+func asrStudioView(store *app.Store, connections *mui.Signal[bool]) {
 	mui.Split(store.Layout.ASRLeftWidth,
 		func() { asrConfigAndCatalogCard(store) },
-		func() { asrResultsAndMCPCard(store) },
+		func() { asrResultsAndMCPCard(store, connections) },
 	).Gap(1).Handle(6).Limits(mui.SplitLimits{FirstMin: 360, SecondMin: 380}).Reset(480).Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 
 func asrConfigAndCatalogCard(store *app.Store) {
 	mui.Column().Style(StylePane).Children(func() {
-		PaneHeader("语音转写", func() {
-			mui.Dynamic(func() {
-				if strings.TrimSpace(store.ASRLocalEndpoint.Get()) == "" {
-					Pill("本机离线", ColSuccess)
-				} else {
-					Pill("外部服务", ColAccent)
-				}
-			})
-		})
 		mui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Background(ColSidebar), s.Padding(16), s.Gap(10)).Children(func() {
 			mui.Dynamic(func() {
 				if !store.HasAudio.Get() {
@@ -121,20 +112,8 @@ func asrConfigAndCatalogCard(store *app.Store) {
 	})
 }
 
-func asrResultsAndMCPCard(store *app.Store) {
+func asrResultsAndMCPCard(store *app.Store, expanded *mui.Signal[bool]) {
 	mui.Column().Style(StylePane).Children(func() {
-		expanded := mui.NewSignal(store.MCPEnabled.Peek())
-		PaneHeader("校对转写结果", func() {
-			mui.Dynamic(func() {
-				if store.MCPEnabled.Get() {
-					Pill("MCP 已开启", ColSuccess)
-				}
-				mui.Button("连接设置").Style(StyleGhostBtn).OnClick(func() { expanded.Set(!expanded.Peek()) })
-				if len(store.ASRSegments.Get()) > 0 && !store.ASRRunning.Get() {
-					mui.Button("添加到字幕").Style(StyleAccentBtn).OnClick(func() { store.CommitASRToDocument() })
-				}
-			})
-		})
 		mui.Dynamic(func() {
 			if !expanded.Get() {
 				return

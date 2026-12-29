@@ -104,7 +104,8 @@ func AppView(store *app.Store) {
 				s.Height(s.Fill),
 				s.Background(ColCanvas),
 			).Children(func() {
-				topStudioBar(store)
+				connections := mui.NewSignal(store.MCPEnabled.Peek())
+				topStudioBar(store, connections)
 				HairlineH()
 
 				// Flush edge-to-edge workspace powered by native MyGo TabPanels
@@ -113,7 +114,7 @@ func AppView(store *app.Store) {
 					func() { studioPanel(func() { timingStudioView(store) }) },
 					func() { studioPanel(func() { typesetStudioView(store) }) },
 					func() { studioPanel(func() { masteringStudioView(store) }) },
-					func() { studioPanel(func() { asrStudioView(store) }) },
+					func() { studioPanel(func() { asrStudioView(store, connections) }) },
 				).Style(
 					s.Width(s.Fill),
 					s.Grow(1),
@@ -151,12 +152,14 @@ func AppView(store *app.Store) {
 		})
 }
 
-func topStudioBar(store *app.Store) {
+func topStudioBar(store *app.Store, connections *mui.Signal[bool]) {
+	size := mui.Current().Size()
+	wide := mui.NewMemo(func() bool { return size.Get().Width >= 1280 })
+	fullTools := mui.NewMemo(func() bool { return size.Get().Width >= 1400 })
 	mui.Row().DragWindow().Style(
 		s.Width(s.Fill), s.Height(CaptionHeight), s.Shrink(0), s.Background(ColSidebar),
 		s.Padding(0, 0, 0, 16), s.Align(s.Center),
 	).Children(func() {
-		// Left: Clean brand wordmark + interactive Project & Recent Projects popover (Figma/PR style)
 		mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			mui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
 				studioMark()
@@ -165,13 +168,21 @@ func topStudioBar(store *app.Store) {
 			VSep()
 			mui.Dynamic(func() {
 				title := store.ProjectTitle.Get()
-				if rs := []rune(title); len(rs) > 12 {
-					title = string(rs[:7]) + "…" + string(rs[len(rs)-4:])
+				width := float32(148)
+				if !wide.Get() {
+					width = 116
 				}
 				if store.IsDirty.Get() {
 					title = "• " + title
 				}
+				// 给下拉箭头和两侧留白留出固定宽度，按字形边界截断长文件名。
+				layout := mui.Current().ShapeText(title, s.FontSize(13), 0)
+				if layout.Width > width-34 {
+					end := layout.PositionAt(width-54, 0).Index
+					title = strings.TrimSpace(string(layout.Runes[:end])) + "…"
+				}
 				mui.PopoverMenuButton(title, func(m *mui.Menu) {
+					m.Item("导入与转换…").OnClick(store.OpenImportConvertModal)
 					m.Item("新建字幕").OnClick(func() { store.NewBlankProject() })
 					m.Item("恢复上次自动保存").OnClick(store.RecoverSnapshot)
 					m.Item("打开字幕…").Shortcut(mui.Cmd, mui.KeyO).OnClick(func() { store.BrowseOpenSubtitle() })
@@ -197,43 +208,58 @@ func topStudioBar(store *app.Store) {
 						}
 					})
 				}).Tooltip("文件 · "+store.ProjectTitle.Get()).
-					Style(StyleFlatBtn, s.Font("monospace"), s.FontSize(12), s.MaxWidth(158))
+					Style(barButton, s.Width(width), s.Justify(s.Start), s.Overflow(s.Clip))
 			})
-			VSep()
-			mui.Button("↩").
-				Tooltip("撤销 (Ctrl+Z)").
-				Style(StyleFlatBtn).
-				OnClick(func() { store.Undo() })
-			mui.Button("↪").
-				Tooltip("重做 (Ctrl+Y / Ctrl+Shift+Z)").
-				Style(StyleFlatBtn).
-				OnClick(func() { store.Redo() })
+			mui.DynamicOn(wide.Get, func(show bool) {
+				if show {
+					VSep()
+					mui.Button("↶").Label("撤销").Tooltip("撤销  Ctrl+Z").Style(barButton, s.FontSize(17)).OnClick(store.Undo)
+					mui.Button("↷").Label("重做").Tooltip("重做  Ctrl+Y").Style(barButton, s.FontSize(17)).OnClick(store.Redo)
+				}
+			})
 		})
-		mui.Box().Style(s.Grow(1), s.MinWidth(8))
-		mui.Row().Style(s.Align(s.Center), s.Gap(3), s.Padding(3), s.Background(ColWaveCanvas), s.Radius(10)).Children(func() {
+		mui.Box().Style(s.Width(18))
+		mui.Row().Style(s.Align(s.Center), s.Gap(2), s.Padding(3), s.Background(ColWaveCanvas), s.Radius(9)).Children(func() {
 			for i, name := range []string{"打轴", "排版", "母版", "转写"} {
 				mui.Dynamic(func() {
 					active := store.ActiveTab.Get() == i
-					btn := mui.Button(name).Tooltip(fmt.Sprintf("%s工作区  Ctrl+%d", name, i+1)).Style(StyleFlatBtn, s.FontWeight(s.Semibold), s.FontSize(13), s.PaddingX(14), s.PaddingY(6)).OnClick(func() { store.ActiveTab.Set(i) })
+					btn := mui.Button(name).Tooltip(fmt.Sprintf("%s工作区  Ctrl+%d", name, i+1)).Style(barButton, s.FontWeight(s.Semibold), s.PaddingX(12)).OnClick(func() { store.ActiveTab.Set(i) })
 					if active {
 						btn.Style(s.Background(ColAccentSoft), s.TextColor(ColAccent), s.Enter(s.Scale(0.96)), AnimModal)
 					}
 				})
 			}
 		})
-		mui.Box().Style(s.Grow(1), s.MinWidth(8))
-		mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			mui.Button("导入").
-				Tooltip("导入字幕、粘贴文本或转换单个文件").
-				Style(StyleGhostBtn).
-				OnClick(func() { store.OpenImportConvertModal() })
+		mui.Box().Style(s.Width(18))
+		mui.Toolbar(func() {
+			mui.DynamicOn(store.ActiveTab.Get, func(tab int) {
+				switch tab {
+				case 0:
+					timingTools(store, fullTools)
+				case 1:
+					typesetTools(store, fullTools)
+				case 2:
+					masteringTools(store, fullTools)
+				case 3:
+					transcriptionTools(store, connections, fullTools)
+				}
+			})
+		}).Label("工作区工具").Style(s.Grow(1), s.Padding(0), s.Gap(5))
+		// 保留可拖动的空白，避免贴近保存和导出时误触。
+		mui.Box().Style(s.Width(32), s.Shrink(0))
+		mui.Row().Style(s.Align(s.Center), s.Gap(5), s.Shrink(0)).Children(func() {
+			mui.DynamicOn(wide.Get, func(show bool) {
+				if show {
+					mui.Button("导入").Tooltip("导入字幕、粘贴文本或转换文件").Style(barButton).OnClick(store.OpenImportConvertModal)
+				}
+			})
 			mui.PopoverMenuButton("工具", func(m *mui.Menu) {
-				m.Item("打开视频…").Subtitle("也可以把视频拖进窗口").OnClick(func() { store.BrowseOpenVideo() })
-				m.Item("视频黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
-				m.Item("切换黑边比例").Shortcut(mui.Cmd, mui.KeyL).OnClick(store.CycleVideoLetterboxPreset)
-				m.Item("批量导出…").Shortcut(mui.Cmd|mui.Shift, mui.KeyE).OnClick(func() { store.OpenBatchExportModal() })
-				m.Item("导出蓝光字幕…").Shortcut(mui.Cmd|mui.Shift, mui.KeyS).OnClick(func() { store.BrowseExportSUP(false) })
-				m.Separator()
+				if !wide.Peek() {
+					m.Item("撤销").Shortcut(mui.Cmd, mui.KeyZ).OnClick(store.Undo)
+					m.Item("重做").Shortcut(mui.Cmd, mui.KeyY).OnClick(store.Redo)
+					m.Item("导入与转换…").OnClick(store.OpenImportConvertModal)
+					m.Separator()
+				}
 				m.Item("合并双语字幕…").OnClick(func() { store.BilingualModalOpen.Set(true) })
 				m.Item("整理字幕…").Subtitle("断句、标点、空格和简繁转换").OnClick(func() { store.PolishModalOpen.Set(true) })
 				m.Item("微调时间轴…").OnClick(func() { store.TPPModalOpen.Set(true) })
@@ -251,13 +277,13 @@ func topStudioBar(store *app.Store) {
 				m.Separator()
 				m.Item("工作区布局").OnClick(func() { store.Layout.ModalOpen.Set(true) })
 				m.Item("快捷键速查").Shortcut(0, mui.KeyF1).OnClick(func() { store.HelpModalOpen.Set(true) })
-			}).Tooltip("字幕工具").Style(StyleFlatBtn)
-			mui.Button("Ctrl K").
+			}).Tooltip("字幕工具").Style(barButton)
+			mui.Button("搜索").
 				Tooltip("搜索命令  Ctrl+K").
-				Style(StyleFlatBtn).
+				Style(barButton).
 				OnClick(func() { store.CommandState.Open.Set(true) })
-			mui.Button("保存").Tooltip("保存工程  Ctrl+S").Style(StyleGhostBtn).OnClick(func() { store.SaveFromUI(false) })
-			mui.Button("导出").Tooltip("批量导出  Ctrl+Shift+E").Style(StyleAccentBtn).OnClick(store.OpenBatchExportModal)
+			mui.Button("保存").Tooltip("保存工程  Ctrl+S").Style(StyleGhostBtn, s.Height(30)).OnClick(func() { store.SaveFromUI(false) })
+			mui.Button("导出").Tooltip("批量导出  Ctrl+Shift+E").Style(StyleAccentBtn, s.Height(30)).OnClick(store.OpenBatchExportModal)
 		})
 		mui.Box().Style(s.Width(14), s.Shrink(0))
 		captionControls(store)

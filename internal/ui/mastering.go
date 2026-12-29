@@ -46,22 +46,6 @@ func masteringStudioView(store *app.Store) {
 
 func splitCurtainPreviewCard(store *app.Store) {
 	mui.Column().Style(StylePane).Children(func() {
-		PaneHeader("字幕对比", func() {
-			mui.Text(func() string {
-				sub := store.SubRangeMode.Get()
-				modeLbl := "SDR BT.709 100%"
-				if sub == 1 {
-					modeLbl = fmt.Sprintf("HDR10 %.0f%%", store.SUPHDRScale.Get())
-				} else if sub == 2 {
-					modeLbl = fmt.Sprintf("HLG BT.2020 %.0f%%", store.SUPHDRScale.Get())
-				}
-				if store.SUPReport.Get() == nil || len(store.SUPDisplaySets) == 0 {
-					return modeLbl
-				}
-				return fmt.Sprintf("%.0f%% · %s", store.SUPSplitCurtain.Get(), modeLbl)
-			}).Style(s.FontSize(12), s.Font("monospace"), s.TextColor(ColTextMuted))
-		})
-
 		canvas := mui.Box().Style(
 			s.Width(s.Fill),
 			s.Grow(1),
@@ -174,20 +158,8 @@ func splitCurtainPreviewCard(store *app.Store) {
 
 func scenaristConfigCard(store *app.Store) {
 	mui.Column().Style(StyleInspectorPane).Children(func() {
-		PaneHeader("母版设置", func() {
-			mui.Text("蓝光字幕").Style(StyleMuted)
-		})
-
 		mui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Background(ColCanvas), s.Overflow(s.Scroll)).Children(func() {
 			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
-				mui.Segmented(
-					store.SUPProfile,
-					"Scenarist",
-					"兼容优先",
-					"蓝光",
-					"4K",
-				).Label("输出规格")
-
 				mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 					mui.Text("字幕亮度").Style(StyleMuted)
 					mui.Segmented(store.SubRangeMode, "SDR BT.709", "HDR10", "HLG").

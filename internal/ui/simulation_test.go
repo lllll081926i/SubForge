@@ -11,6 +11,7 @@ import (
 	mui "github.com/egoist/mygo/ui"
 
 	"github.com/subforge/subforge/internal/app"
+	"github.com/subforge/subforge/internal/pgs"
 	"github.com/subforge/subforge/internal/ui"
 )
 
@@ -446,5 +447,96 @@ func TestCaptionControls(t *testing.T) {
 			t.Fatal("标题栏双击未交给系统处理")
 		}
 		tester.Close()
+	}
+}
+
+func TestUnifiedBar(t *testing.T) {
+	store := app.NewStoreWithDataDir(t.TempDir())
+	defer store.Close()
+	store.ProjectTitle.Set("第三季第四集_这个文件名很长很长_校对版本.ass")
+	store.IsDirty.Set(true)
+	tester := mui.NewTester(func() { ui.AppView(store) }, 1440, 900)
+	defer tester.Close()
+	click := func(name string) {
+		t.Helper()
+		if err := tester.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tester.Advance(180 * time.Millisecond)
+		tester.Frame()
+	}
+	for _, w := range []float32{1120, 1279, 1280, 1399, 1400, 1920, 1440} {
+		tester.Resize(w, 720)
+		tester.Frame()
+		var saveX float32
+		for i, name := range []string{"打轴", "排版", "母版", "转写"} {
+			click(name)
+			if store.ActiveTab.Peek() != i {
+				t.Fatalf("%g 宽度未切换至%s", w, name)
+			}
+			tools := [][]string{{"视频", "音频", "吸附"}, {"画布 · 位置"}, {"Scenarist"}, {"连接设置"}}
+			if w >= 1400 {
+				tools[0] = append(tools[0], "放大波形", "缩小波形")
+				tools[1] = []string{"位置", "矩形遮罩", "缩放"}
+			}
+			for _, label := range append(tools[i], "保存", "导出") {
+				r, ok := tester.Find(label)
+				if !ok || r.Y < 0 || r.Y+r.H > ui.CaptionHeight || r.X+r.W > w-144 || r.W == 0 || tester.DragRegionAt(r.Center()) {
+					t.Fatalf("%g 像素的%s顶栏无法操作 %s，位置 %v", w, name, label, r)
+				}
+				if label == "保存" {
+					if i > 0 && r.X != saveX {
+						t.Fatalf("切换到%s时保存按钮移位 %v -> %v", name, saveX, r.X)
+					}
+					saveX = r.X
+				}
+			}
+			if tester.HasText("视频预览") || tester.HasText("波形打轴") || tester.HasText("排版画布") || tester.HasText("母版设置") || tester.HasText("校对转写结果") {
+				t.Fatal("仍有重复的工具栏")
+			}
+		}
+	}
+	click("打轴")
+	before := store.BDLiveLint.Peek()
+	click("视频")
+	if dir := os.Getenv("SUBFORGE_SHOT_DIR"); dir != "" {
+		saveTesterPNG(t, tester, dir, "18_video_menu.png")
+	}
+	click("显示安全框")
+	if store.BDLiveLint.Peek() == before {
+		t.Fatal("安全框开关未生效")
+	}
+	click("音频")
+	click("仅语谱")
+	if store.AudioViewMode.Peek() != "spec" {
+		t.Fatal("没有切换语谱")
+	}
+	click("排版")
+	click("矩形遮罩")
+	if store.TSTool.Peek() != 2 {
+		t.Fatal("矩形遮罩未选中")
+	}
+	tester.Resize(1120, 720)
+	tester.Frame()
+	click("画布 · 矩形遮罩")
+	click("吸管")
+	if store.TSTool.Peek() != 4 {
+		t.Fatal("窄窗口排版工具未切换")
+	}
+	click("母版")
+	click("Scenarist")
+	click("兼容优先")
+	if store.SUPProfile.Peek() != int(pgs.ProfileScenaristSafe) {
+		t.Fatal("输出规格与菜单不一致")
+	}
+	click("兼容优先")
+	click("Scenarist")
+	if store.SUPProfile.Peek() != int(pgs.ProfileScenaristDirectMux) {
+		t.Fatal("直封规格未恢复")
+	}
+	click("转写")
+	click("连接设置")
+	if !tester.HasText("启动 MCP") {
+		t.Fatal("转写设置未展开")
 	}
 }

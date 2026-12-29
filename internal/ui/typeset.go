@@ -38,10 +38,6 @@ func typesetCanvasAndCode(store *app.Store) {
 	mui.SplitVertical(store.Layout.TypesetCodeHeight,
 		func() {
 			mui.Column().Style(StylePane).Children(func() {
-				PaneHeader("排版画布", func() {
-					mui.Segmented(store.TSTool, "位置", "透视", "矩形遮罩", "矢量遮罩", "吸管", "旋转", "缩放").Label("排版工具")
-				})
-
 				canvas := mui.Box().Style(
 					s.Width(s.Fill),
 					s.Grow(1),
@@ -426,8 +422,6 @@ func updateClipCorner(r *[4]float64, corner int, x, y float64) {
 
 func nativeFXInspector(store *app.Store) {
 	mui.Column().Style(StyleInspectorPane).Children(func() {
-		PaneHeader("排版与特效", nil)
-
 		mui.Row().Style(s.Width(s.Fill), s.PaddingX(14), s.PaddingY(10), s.Background(ColCanvas)).Children(func() {
 			mui.Segmented(store.FXPanelTab, "参数", "动效", "模板", "检查").Label("FX 分组")
 		})

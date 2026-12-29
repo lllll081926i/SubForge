@@ -284,81 +284,6 @@ func timingStudioView(store *app.Store) {
 
 func videoPreviewCard(store *app.Store) {
 	mui.Column().Style(StylePane).Children(func() {
-		// Unified airy header bar with GPU-rolled frame/timecode & native tooltips
-		mui.Row().Style(
-			s.Width(s.Fill),
-			s.Height(40),
-			s.Shrink(0),
-			s.Background(ColSidebar),
-			s.PaddingX(16),
-			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-			s.Gap(10),
-		).Children(func() {
-			mui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				mui.Text("视频预览").Style(StyleTitle, s.Shrink(0))
-				mui.Button("打开").Tooltip("打开视频或拖入窗口").Style(StyleFlatBtn).OnClick(func() {
-					store.BrowseOpenVideo()
-				})
-				mui.Text(func() string {
-					ms := store.CurrentMS.Get()
-					return ass.FormatTimestamp(ms)
-				}).ContentTransition(NumRoll).Style(s.FontSize(12), s.Font("monospace"), s.TextColor(ColTextMuted))
-			})
-			mui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				mui.Dynamic(func() {
-					src := store.SourceRangeMode.Get()
-					lbl := "SDR"
-					st := StyleFlatBtn
-					if src == 1 {
-						lbl = "HDR10"
-						st = StyleWarnBtn
-					} else if src == 2 {
-						lbl = "HLG"
-						st = StyleWarnBtn
-					}
-					mui.PopoverMenuButton(lbl, func(m *mui.Menu) {
-						m.Item("片源：SDR (BT.709)").OnClick(func() { store.SetSourceRangeMode(0) })
-						m.Item("片源：HDR10 (PQ · BT.2020)").OnClick(func() { store.SetSourceRangeMode(1) })
-						m.Item("片源：HLG (BT.2020)").OnClick(func() { store.SetSourceRangeMode(2) })
-						m.Separator()
-						tmLbl := "开启 HDR → SDR 色调映射预览"
-						if store.VideoToneMap.Peek() {
-							tmLbl = "已开启 HDR 转 SDR 预览"
-						}
-						m.Item(tmLbl).OnClick(func() { store.VideoToneMap.Update(func(v bool) bool { return !v }) })
-					}).Tooltip("切换片源动态范围 (SDR / HDR10 / HLG) 与 HDR 色调映射预览").Style(st)
-				})
-				mui.Dynamic(func() {
-					lbl := store.VideoPadSummary.Get()
-					st := StyleFlatBtn
-					if store.VideoPadMode.Get() != "none" {
-						st = StyleGhostBtn
-					}
-					mui.PopoverMenuButton(lbl, func(m *mui.Menu) {
-						m.Item("原始比例 (无黑边)").OnClick(func() { store.SetVideoLetterboxPreset(media.LetterboxNone) })
-						m.Item("补齐 16:9 (宽屏上下加黑边)").Subtitle("2.39:1 宽银幕自动补黑边至 16:9").OnClick(func() { store.SetVideoLetterboxPreset(media.Letterbox16x9) })
-						m.Item("补齐 16:10 (上下加黑边)").OnClick(func() { store.SetVideoLetterboxPreset(media.Letterbox16x10) })
-						m.Item("补齐 4:3 (上下加黑边)").OnClick(func() { store.SetVideoLetterboxPreset(media.Letterbox4x3) })
-						m.Separator()
-						m.Item("手动调节上下黑边像素…").Subtitle("支持底部单独加宽放双语字幕").OnClick(func() { store.PadModalOpen.Set(true) })
-						m.Item("让字幕匹配新画面").OnClick(func() { store.SyncScriptToLetterboxedVideo() })
-					}).Tooltip("窄画面视频上下补黑边至 16:9 / 16:10 / 4:3 或手动微调 (Ctrl+L)").Style(st)
-				})
-				mui.Dynamic(func() {
-					zLbl := fmt.Sprintf("%.0f%%", store.VideoZoom.Get()*100)
-					mui.PopoverMenuButton(zLbl, func(m *mui.Menu) {
-						m.Item("放大画面 (+25%)").Shortcut(mui.Cmd, mui.KeyEqual).OnClick(func() { store.ZoomVideo(1.25) })
-						m.Item("缩小画面 (-20%)").Shortcut(mui.Cmd, mui.KeyMinus).OnClick(func() { store.ZoomVideo(0.8) })
-						m.Item("复位 100% 与平移").Shortcut(mui.Cmd, mui.Key0).OnClick(func() { store.ResetVideoView() })
-					}).Tooltip("画面缩放与平移控制（滚轮可直接缩放，Alt+拖动平移）").Style(StyleFlatBtn)
-				})
-				VSep()
-				mui.Switch(store.BDLiveLint, "安全框").Tooltip("显示字幕安全区域")
-			})
-		})
-		HairlineH()
-
 		mui.Watch(store.VideoToneMap.Get, func(on, _ bool) {
 			if store.Video != nil {
 				store.Video.SetToneMapHDR(on)
@@ -536,7 +461,7 @@ func videoPreviewCard(store *app.Store) {
 		})
 
 		HairlineH()
-		mui.Row().Style(
+		transport := mui.Row().Style(
 			s.Width(s.Fill),
 			s.Height(44),
 			s.Shrink(0),
@@ -545,7 +470,9 @@ func videoPreviewCard(store *app.Store) {
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Gap(8),
-		).Children(func() {
+		)
+		width := transport.Size()
+		transport.Children(func() {
 			mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				mui.Dynamic(func() {
 					if store.IsPlaying.Get() {
@@ -554,59 +481,43 @@ func videoPreviewCard(store *app.Store) {
 						mui.Button("▶ 播放").Tooltip("播放视频与音频 (Space)").Style(StyleAccentBtn).OnClick(func() { store.TogglePlayback() })
 					}
 				})
-				mui.Button("◀1f").Tooltip("后退 1 帧 (Alt+←)").Style(StyleFlatBtn).OnClick(func() { store.StepVideoFrames(-1) })
-				mui.Button("1f▶").Tooltip("前进 1 帧 (Alt+→)").Style(StyleFlatBtn).OnClick(func() { store.StepVideoFrames(1) })
-				VSep()
+				mui.DynamicOn(func() bool { return width.Get().Width >= 408 }, func(show bool) {
+					if !show {
+						return
+					}
+					mui.Button("◀1f").Tooltip("后退 1 帧 (Alt+←)").Style(StyleFlatBtn).OnClick(func() { store.StepVideoFrames(-1) })
+					mui.Button("1f▶").Tooltip("前进 1 帧 (Alt+→)").Style(StyleFlatBtn).OnClick(func() { store.StepVideoFrames(1) })
+					VSep()
+				})
 				mui.Button("起点").Tooltip("当前帧安全中点设为起点 (Ctrl+[)").Style(StyleGhostBtn).OnClick(func() { store.SnapBoundaryToFrameMid(false, false) })
 				mui.Button("终点").Tooltip("当前帧安全中点设为终点 (Ctrl+])").Style(StyleGhostBtn).OnClick(func() { store.SnapBoundaryToFrameMid(true, true) })
 			})
 
 			mui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				hints := map[string]string{
-					"Q": "试听起点前 500ms (Q)",
-					"W": "试听起点后 500ms (W)",
-					"E": "试听终点前 500ms (E)",
-					"R": "试听终点后 500ms (R)",
-				}
-				for _, key := range []string{"Q", "W", "E", "R"} {
-					k := key
-					mui.Button(k).Tooltip(hints[k]).Style(StyleFlatBtn).OnClick(func() { store.AuditionSnippet(k) })
-				}
+				mui.Text(func() string { return ass.FormatTimestamp(store.CurrentMS.Get()) }).
+					ContentTransition(NumRoll).Style(StyleMono, s.TextColor(ColAccent), s.MarginRight(8))
+				mui.DynamicOn(func() bool { return width.Get().Width >= 522 }, func(show bool) {
+					if !show {
+						return
+					}
+					hints := map[string]string{
+						"Q": "试听起点前 500ms (Q)",
+						"W": "试听起点后 500ms (W)",
+						"E": "试听终点前 500ms (E)",
+						"R": "试听终点后 500ms (R)",
+					}
+					for _, key := range []string{"Q", "W", "E", "R"} {
+						k := key
+						mui.Button(k).Tooltip(hints[k]).Style(StyleFlatBtn).OnClick(func() { store.AuditionSnippet(k) })
+					}
+				})
 			})
 		})
 	})
 }
 
 func audioAndEditorCard(store *app.Store) {
-	initAudIdx := 0
-	switch store.AudioViewMode.Peek() {
-	case "wave":
-		initAudIdx = 1
-	case "spec":
-		initAudIdx = 2
-	}
-	audioModeIdx := mui.NewSignal(initAudIdx)
-	mui.Watch(audioModeIdx.Get, func(idx, _ int) {
-		modes := []string{"hybrid", "wave", "spec"}
-		if idx >= 0 && idx < len(modes) {
-			store.AudioViewMode.Set(modes[idx])
-		}
-	})
-
 	mui.Column().Style(StylePane).Children(func() {
-		PaneHeader("波形打轴", func() {
-			mui.Segmented(audioModeIdx, "混合", "波形", "语谱").Label("音频视图")
-			VSep()
-			mui.Button("−").Tooltip("缩小波形").Style(StyleFlatBtn).OnClick(func() { store.ZoomWaveform(0.5) })
-			mui.Button(func() string {
-				return fmt.Sprintf("%.0f×", store.WaveZoom.Get())
-			}).Tooltip("重置缩放").Style(StyleFlatBtn).OnClick(func() { store.ResetWaveformZoom() })
-			mui.Button("+").Tooltip("放大波形").Style(StyleFlatBtn).OnClick(func() { store.ZoomWaveform(2.0) })
-			VSep()
-			mui.Switch(store.KaraokeMode, "音节").Tooltip("拖动分隔线调整音节时长")
-			mui.Switch(store.OnnxSnap, "吸附").Tooltip("拖动时吸附到附近的关键帧")
-		})
-
 		waveCanvas := mui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(168), s.MinHeight(64),
