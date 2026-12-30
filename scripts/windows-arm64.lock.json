@@ -1,0 +1,164 @@
+{
+  "sherpa.LICENSE": {
+    "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "qwen.LICENSE": {
+    "url": "https://raw.githubusercontent.com/QwenLM/Qwen3-ASR/main/LICENSE",
+    "sha256": "a44a6081c73ad75f0255bb2bb5cab74ef1829565a895a24e53a4f11290ab7655"
+  },
+  "ort.LICENSE": {
+    "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/main/LICENSE",
+    "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+  },
+  "ort.NOTICES": {
+    "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/main/ThirdPartyNotices.txt",
+    "sha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270"
+  },
+  "qwen.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
+    "sha256": "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"
+  },
+  "libass.LICENSE": {
+    "url": "https://raw.githubusercontent.com/libass/libass/0.17.5/COPYING",
+    "sha256": "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c"
+  },
+  "luajit.LICENSE": {
+    "url": "https://raw.githubusercontent.com/LuaJIT/LuaJIT/v2.1/COPYRIGHT",
+    "sha256": "6cda3076a8c09b31bb1f90da614ea89e7ee194589626eeac613e522849604e47"
+  },
+  "mingw-w64-clang-aarch64-libc++-runtime-23.1.8-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libc++-runtime-23.1.8-1-any.pkg.tar.zst",
+    "sha256": "93dea03dc2b424653b34462dea5039a5de011947cdf51fc51140aa9353f5cc5a",
+    "license": "spdx:Apache-2.0 WITH LLVM-exception",
+    "source": "https://libcxx.llvm.org/"
+  },
+  "mingw-w64-clang-aarch64-libunwind-23.1.8-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libunwind-23.1.8-1-any.pkg.tar.zst",
+    "sha256": "7ba9990ba962d3541c612bb9bbadabe6a50b6cdb127a3b6a25d632ec62e3d806",
+    "license": "spdx:Apache-2.0 WITH LLVM-exception",
+    "source": "https://llvm.org/"
+  },
+  "mingw-w64-clang-aarch64-libwinpthread-14.0.0.r861.g1ab7bf398-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libwinpthread-14.0.0.r861.g1ab7bf398-1-any.pkg.tar.zst",
+    "sha256": "eaa1db5e7da34b8f4fae3112ae4b18b780f4f62f981ba03b80d1e101164623b6",
+    "license": "spdx:MIT AND BSD-3-Clause",
+    "source": "https://www.mingw-w64.org/"
+  },
+  "mingw-w64-clang-aarch64-libass-0.17.5-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libass-0.17.5-1-any.pkg.tar.zst",
+    "sha256": "4b338a44c82e2210810cf34c38722c49711ffe9b747f5326498c219e8cc99fbc",
+    "license": "spdx:ISC",
+    "source": "https://github.com/libass/libass"
+  },
+  "mingw-w64-clang-aarch64-luajit-2.1.1795877850-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-luajit-2.1.1795877850-1-any.pkg.tar.zst",
+    "sha256": "c6d76ca896cf49b012cbcb16a827bfaaae542fd0115e863b55e9d3b110dc7609",
+    "license": "spdx:MIT",
+    "source": "https://luajit.org/"
+  },
+  "mingw-w64-clang-aarch64-libffi-3.8.3-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libffi-3.8.3-1-any.pkg.tar.zst",
+    "sha256": "4bb625dee2d6eda22d95caaa3da3fe1c751438d1907625d27f4d6d948b60aa0a",
+    "license": "spdx:MIT",
+    "source": "https://sourceware.org/libffi"
+  },
+  "mingw-w64-clang-aarch64-brotli-1.2.1-2-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-brotli-1.2.1-2-any.pkg.tar.zst",
+    "sha256": "c79685fa6fd54c940bbcc4572e7ca230b616002849a84b8fc5325f5eb3e85b8e",
+    "license": "spdx:MIT",
+    "source": "https://github.com/google/brotli"
+  },
+  "mingw-w64-clang-aarch64-bzip2-1.0.8-4-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-bzip2-1.0.8-4-any.pkg.tar.zst",
+    "sha256": "0e684014d7ad49bffe845b33e5bd34944497bbfbed411fe485174b823379d664",
+    "license": "custom",
+    "source": "https://sourceware.org/bzip2/"
+  },
+  "mingw-w64-clang-aarch64-expat-2.11.0-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-expat-2.11.0-1-any.pkg.tar.zst",
+    "sha256": "f920b4c2cfa5d87ecc54fd91cb0f1fca4f6f2f9e64b59afd656771e4ed5f8031",
+    "license": "spdx:MIT",
+    "source": "https://libexpat.github.io/"
+  },
+  "mingw-w64-clang-aarch64-fontconfig-2.19.0-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-fontconfig-2.19.0-1-any.pkg.tar.zst",
+    "sha256": "7278fff3a0675a844e4b08b01696264372dac26567ceeead53da80c704725cb7",
+    "license": "custom",
+    "source": "https://wiki.freedesktop.org/www/Software/fontconfig/"
+  },
+  "mingw-w64-clang-aarch64-freetype-2.15.0-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-freetype-2.15.0-1-any.pkg.tar.zst",
+    "sha256": "59dd69f6c6fd708ee8cdda14ec49ca8586719dc82ab5d20785da06d3f7884658",
+    "license": "spdx:GPL-2.0-or-later OR FTL",
+    "source": "https://www.freetype.org/"
+  },
+  "mingw-w64-clang-aarch64-fribidi-1.0.18-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-fribidi-1.0.18-1-any.pkg.tar.zst",
+    "sha256": "5050f91ea0874be8da8f25f547ce17182dde67460f991f0526ce7cfab841efe8",
+    "license": "spdx:LGPL-2.1-or-later",
+    "source": "https://github.com/fribidi/fribidi"
+  },
+  "mingw-w64-clang-aarch64-gettext-runtime-1.0-2-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-gettext-runtime-1.0-2-any.pkg.tar.zst",
+    "sha256": "19d0d858cf85c17780ef9f3ec318142d85c4e858bd88e63e4bb27b5eb07207c8",
+    "license": "spdx:GPL-3.0-or-later AND LGPL-2.1-or-later",
+    "source": "https://www.gnu.org/software/gettext/"
+  },
+  "mingw-w64-clang-aarch64-glib2-2.90.3-2-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-glib2-2.90.3-2-any.pkg.tar.zst",
+    "sha256": "ee251e0705f5276aa3a6150fe5b90a2bfff94de56729a128b3671077d2c7c7b0",
+    "license": "spdx:LGPL-2.1-or-later",
+    "source": "https://gitlab.gnome.org/GNOME/glib"
+  },
+  "mingw-w64-clang-aarch64-graphite2-1.3.15-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-graphite2-1.3.15-1-any.pkg.tar.zst",
+    "sha256": "28490fe4773d50cde27bd5ce5186cb78620afdbdb9665bab01ca89fbd039aaa9",
+    "license": "spdx:LGPL-2.1-or-later",
+    "source": "https://github.com/silnrsi/graphite"
+  },
+  "mingw-w64-clang-aarch64-harfbuzz-15.2.0-4-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-harfbuzz-15.2.0-4-any.pkg.tar.zst",
+    "sha256": "55d1cf3bb487fb27f063f6ef07174caeec1a8c005a281fbf3220a289d61636bf",
+    "license": "spdx:MIT",
+    "source": "https://harfbuzz.github.io/"
+  },
+  "mingw-w64-clang-aarch64-libiconv-1.19.1-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libiconv-1.19.1-1-any.pkg.tar.zst",
+    "sha256": "71091b7681d3e94820422793a8c23b612d52b1a858615d95acbb389cd3dd7206",
+    "license": "spdx:LGPL-2.1-or-later\ndocumentation:spdx:GPL-3.0-or-later",
+    "source": "https://www.gnu.org/software/libiconv/"
+  },
+  "mingw-w64-clang-aarch64-libpng-1.6.59-2-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libpng-1.6.59-2-any.pkg.tar.zst",
+    "sha256": "26ff96c6f1878b7393fa6de82b1ea7a4b9d57e355b1906e60d7cbc68b4cb918b",
+    "license": "custom",
+    "source": "http://www.libpng.org/pub/png/libpng.html"
+  },
+  "mingw-w64-clang-aarch64-libunibreak-7.0-1-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-libunibreak-7.0-1-any.pkg.tar.zst",
+    "sha256": "4c329600e698c62514b8276edbc3071721b5927cdcbec47adff242ec016effe1",
+    "license": "spdx:Zlib",
+    "source": "https://github.com/adah1972/libunibreak/"
+  },
+  "mingw-w64-clang-aarch64-pcre2-10.50-2-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-pcre2-10.50-2-any.pkg.tar.zst",
+    "sha256": "e046146ca60a5ad702ec2954f531bec44e3263337b1fc76fef8fd6ffbe0d7a39",
+    "license": "spdx:BSD-3-Clause",
+    "source": "https://pcre.org/"
+  },
+  "mingw-w64-clang-aarch64-zlib-1.4-4-any.pkg.tar.zst": {
+    "url": "https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-zlib-1.4-4-any.pkg.tar.zst",
+    "sha256": "053fb01d035f9150bfe126b80a754c2a420b91d69c70198185710a8b2fe40eb5",
+    "license": "spdx:Zlib",
+    "source": "https://www.zlib.net/"
+  },
+  "arm64-ffmpeg.zip": {
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-winarm64-gpl-8.1.zip",
+    "sha256": "2c33782b84f6f6693a6a850a0905cfe570cc49016514c72c4c20b71ae52bfdd8"
+  },
+  "arm64-sherpa.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-arm64-shared-MT-Release-no-tts-lib.tar.bz2",
+    "sha256": "e8a8f3968e0dc932a952adb926025eaad4c750f1c92505ff34f0c87af3a92133"
+  }
+}

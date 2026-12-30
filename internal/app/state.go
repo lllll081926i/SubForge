@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package app wires all SubForge core engines (ass, pgs, media, fx, lua, asr)
 // into reactive MyGo UI signals, undoable transactions, and async workers.
 package app

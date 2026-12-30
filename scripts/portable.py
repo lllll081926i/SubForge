@@ -1,4 +1,4 @@
-"""从锁定的上游包创建独立 Windows x64 绿色版。"""
+"""从锁定的上游包创建Windows x64 或 ARM64 便携版。"""
 import concurrent.futures
 import hashlib
 import json
@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
+import time
 import tarfile
 import tempfile
 import urllib.request
@@ -17,7 +17,13 @@ import zstandard
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".local-build"
-LOCK = ROOT / "scripts/windows.lock.json"
+VERSION = "0.1.0"
+GOARCH = subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
+ARCH = {"amd64": "x64", "arm64": "arm64"}[GOARCH]
+STEM = f"SubForge-Studio-v{VERSION}-windows-{ARCH}"
+LOCK = ROOT / "scripts" / ("windows.lock.json" if ARCH == "x64" else "windows-arm64.lock.json")
+ARCHIVE = ROOT / "dist" / (STEM + "-portable.zip")
+SETUP = ROOT / "dist" / (STEM + "-setup.exe")
 SOURCES = json.loads(LOCK.read_text("utf-8"))
 MODEL = "qwen3-asr-0.6b-int8"
 
@@ -32,12 +38,19 @@ def fetch(name):
     target = CACHE / name
     if target.is_file() and sha(target) == item["sha256"]:
         return
-    with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as tmp:
-        with urllib.request.urlopen(item["url"], timeout=180) as response:
-            shutil.copyfileobj(response, tmp)
-    if sha(Path(tmp.name)) != item["sha256"]:
-        raise ValueError("校验失败 " + name)
-    os.replace(tmp.name, target)
+    for attempt in range(4):
+        try:
+            with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as tmp:
+                with urllib.request.urlopen(item["url"], timeout=180) as response:
+                    shutil.copyfileobj(response, tmp, length=1 << 20)
+            if sha(Path(tmp.name)) != item["sha256"]:
+                raise ValueError("校验失败 " + name)
+            os.replace(tmp.name, target)
+            return
+        except OSError:
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
 
 
 def zstd_entries(stream):
@@ -59,8 +72,10 @@ def dependencies(dest):
     licenses = dest / "licenses"
     libs.mkdir()
     licenses.mkdir()
-    shutil.copy(LOCK, licenses)
-    shutil.copy(CACHE / "vssrc.zip", licenses / "VSFilterMod-r5.2.6-source.zip")
+    prefix = "ucrt64" if ARCH == "x64" else "clangarm64"
+    shutil.copy(LOCK, licenses / "windows.lock.json")
+    if ARCH == "x64":
+        shutil.copy(CACHE / "vssrc.zip", licenses / "VSFilterMod-r5.2.6-source.zip")
     files = {}
     for name in SOURCES:
         path = CACHE / name
@@ -69,9 +84,9 @@ def dependencies(dest):
         if name.endswith(".pkg.tar.zst"):
             with path.open("rb") as stream:
                 for member, data in zstd_entries(stream):
-                    if member.startswith("ucrt64/bin/") and member.endswith(".dll"):
+                    if member.startswith(f"{prefix}/bin/") and member.endswith(".dll"):
                         files[Path(member).name.lower()] = (Path(member).name, data.read())
-                    if member.startswith("ucrt64/share/licenses/"):
+                    if member.startswith(f"{prefix}/share/licenses/"):
                         copy(data, licenses / member.split("licenses/", 1)[1])
 
     # 只携带两个入口实际导入的运行库。
@@ -93,29 +108,21 @@ def dependencies(dest):
                 elif not dep.startswith(("api-", "ext-")) and not (Path(os.environ["SystemRoot"]) / "System32" / dep).exists():
                     raise ValueError("缺少依赖 " + dep)
     print(sorted(seen), flush=True)
-    with zipfile.ZipFile(CACHE / "vc.conda") as vc:
-        for part in vc.namelist():
-            if not part.endswith(".tar.zst"):
-                continue
-            for name, data in zstd_entries(vc.open(part)):
-                if name in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
-                    copy(data, libs / name)
-                if name.startswith("info/licenses/"):
-                    copy(data, licenses / "VC14" / Path(name).name)
-    with zipfile.ZipFile(CACHE / "vs.zip") as vs:
-        copy(vs.open("x64/VSFilterMod.dll"), dest / "csri/VSFilterMod.dll")
-    with zipfile.ZipFile(CACHE / "ffmpeg.zip") as ff:
+    if ARCH == "x64":
+        with zipfile.ZipFile(CACHE / "vs.zip") as vs:
+            copy(vs.open("x64/VSFilterMod.dll"), dest / "csri/VSFilterMod.dll")
+    with zipfile.ZipFile(CACHE / f"{ARCH}-ffmpeg.zip") as ff:
         for item in ff.namelist():
             name = Path(item).name
             if name in ("ffmpeg.exe", "ffprobe.exe"):
                 copy(ff.open(item), libs / name)
-            if name in ("LICENSE", "README.txt"):
+            if name in ("LICENSE", "LICENSE.txt", "README.txt"):
                 copy(ff.open(item), licenses / "FFmpeg" / name)
-    with tarfile.open(CACHE / "sherpa.tar.bz2", "r|bz2") as tar:
+    with tarfile.open(CACHE / f"{ARCH}-sherpa.tar.bz2", "r|bz2") as tar:
         for item in tar:
             if item.name.endswith(("onnxruntime.dll", "onnxruntime_providers_shared.dll", "sherpa-onnx-c-api.dll")):
                 copy(tar.extractfile(item), libs / Path(item.name).name)
-    for name in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "libass-9.dll", "sherpa-onnx-c-api.dll", "onnxruntime.dll"):
+    for name in ("ffmpeg.exe", "ffprobe.exe", "libass-9.dll", "lua51.dll", "sherpa-onnx-c-api.dll", "onnxruntime.dll"):
         if not (libs / name).is_file():
             raise FileNotFoundError(name)
 
@@ -133,6 +140,18 @@ def model(dest):
                 copy(tar.extractfile(item), CACHE / "es1.wav")
     if allowed:
         raise ValueError(allowed)
+
+
+def check_architecture(dest):
+    expected = {"x64": 0x8664, "arm64": 0xAA64}[ARCH]
+    binaries = [p for p in dest.rglob("*") if p.suffix.lower() in (".dll", ".exe")]
+    if not (dest / "SubForge.exe").is_file() or not (dest / "licenses/FFmpeg/LICENSE.txt").is_file():
+        raise ValueError("应用或许可材料缺失")
+    for path in binaries:
+        with pefile.PE(str(path), fast_load=True) as pe:
+            if pe.FILE_HEADER.Machine != expected:
+                raise ValueError(f"{path.name} 与 {ARCH} 不匹配")
+    print(f"{ARCH} 架构校验通过，共 {len(binaries)} 个程序和动态库", flush=True)
 
 
 def package(dest):
@@ -158,7 +177,8 @@ def package(dest):
     shutil.copy(goroot / "LICENSE", dest / "licenses/go/LICENSE")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    out = dist / "SubForge-Studio-windows-x64-portable.zip"
+    check_architecture(dest)
+    out = ARCHIVE
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
         for path in sorted(dest.rglob("*")):
             if path.is_file():

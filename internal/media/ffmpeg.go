@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 package media
 
 import (
@@ -242,7 +242,7 @@ var hardwareAccelCache struct {
 type ToolNotFoundError struct{ Name string }
 
 func (e *ToolNotFoundError) Error() string {
-	return fmt.Sprintf("未找到 %s。请重新解压绿色包，确认程序旁的 libs 文件夹内有 ffmpeg.exe 和 ffprobe.exe", e.Name)
+	return fmt.Sprintf("未找到 %s。请重新安装或完整解压便携版，确认程序旁的 libs 文件夹内有 ffmpeg.exe 和 ffprobe.exe", e.Name)
 }
 
 // 诊断和实际运行共用相同顺序。工作目录不参与查找。

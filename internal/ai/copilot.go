@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package ai implements SubForge's built-in Multimodal AI Subtitle Copilot:
 //   - VLM Sign Typesetter: inspects the current video frame (JPEG base64) using any
 //     OpenAI/Qwen-VL/Ollama/vLLM compatible vision model to detect on-screen signs/text

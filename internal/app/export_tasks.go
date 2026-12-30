@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 package app
 
 // BatchTask 是任务抽屉显示的一行导出任务。

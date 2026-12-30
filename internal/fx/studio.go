@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package fx implements built-in native replacements for popular Aegisub Lua scripts
 // (unanimated HYDRA/BlurAndGlow/Colorize/FadeWorks/ScriptCleanup/ShiftCut/QC,
 // arch1t3cht Perspective/FBF-ifier/CenterTimes, Aegisub-Motion, tp7/Sushi, and assfonts).

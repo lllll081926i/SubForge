@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package lua implements Aegisub Automation 4 compatibility via zero-CGO purego
 // bindings to LuaJIT 2.1 (lua51.dll), a modernized dialog descriptor bridge,
 // CVE-2026-92705 trust enforcement, and built-in karaoke/macro runners.

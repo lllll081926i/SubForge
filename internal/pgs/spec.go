@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package pgs implements a Blu-ray HDMV Presentation Graphic Stream (PGS) encoder,
 // Scenarist BD ("大金过水") compliance verifier, auto-degrade fixer, and
 // .sup / .pes+.mui / Sony BDN XML+PNG writers.

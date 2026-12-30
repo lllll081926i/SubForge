@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package ass implements a lossless Advanced SubStation Alpha (ASS v4+) AST,
 // parser, serializer, override tag engine, format converters, and Undo/Redo store.
 package ass

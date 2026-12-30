@@ -1,6 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Command subforge launches the SubForge Studio native GPU desktop application
-// built with Go + MyGo v1.0, targeting Windows x64 (and cross-platform MyGo hosts).
+// SPDX-License-Identifier: GPL-3.0-only
+// SubForge Studio 的 Windows 桌面入口。
 package main
 
 import (
@@ -26,7 +25,7 @@ func main() {
 				os.Args[i] = path
 			}
 		}
-		if _, e := os.Stat(filepath.Join(filepath.Dir(exe), "portable.flag")); e == nil {
+		if _, e := os.Stat(filepath.Join(filepath.Dir(exe), "models")); e == nil {
 			if err := os.Chdir(filepath.Dir(exe)); err != nil {
 				log.Fatal(err)
 			}

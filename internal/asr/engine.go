@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // 包 asr 提供离线 Qwen3-ASR 与兼容语音服务的转写接口。
 package asr
 

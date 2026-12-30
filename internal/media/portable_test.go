@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/subforge/subforge/internal/ass"
@@ -20,12 +21,15 @@ func TestPortableRender(t *testing.T) {
 	doc.Events[0].RawText = "{\\an2\\1c&H0000FF&}SubForge"
 	r := NewASSRenderer(640, 360)
 	defer r.Close()
-	if !r.IsNativeDLL() || !r.IsCSRILoaded() {
+	if !r.IsNativeDLL() || r.IsCSRILoaded() != (runtime.GOARCH == "amd64") {
 		t.Fatalf("加载 libass %v / CSRI %v", r.IsNativeDLL(), r.IsCSRILoaded())
 	}
 	for _, native := range []bool{false, true} {
 		var b []byte
 		if native {
+			if !r.IsCSRILoaded() {
+				continue
+			}
 			var ok bool
 			b, ok = r.csri.RenderCanvasRGBA(doc, 1600, 640, 360)
 			if !ok {

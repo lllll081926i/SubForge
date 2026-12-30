@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 package asr
 
 import (
@@ -79,7 +79,7 @@ func readCString(ptr *byte) string {
 	return ""
 }
 
-// 固定为 sherpa-onnx v2.0.4 c-api.h 的 x64 SherpaOnnxOfflineRecognizerConfig。
+// 固定为 sherpa-onnx v2.0.4 c-api.h 的 64 位 SherpaOnnxOfflineRecognizerConfig。
 // 跳过其他模型的字段，保持零初始化。Qwen 配置位于 416，解码方法位于 544。
 type offlineConfig struct {
 	sampleRate, featureDim                int32
@@ -116,7 +116,7 @@ func (e *Engine) recognize(ctx context.Context, pcm []float32, sr int, opt Trans
 	}
 	root := filepath.Join(e.modelsDir, opt.ModelID)
 	if opt.ModelID != localID || !modelReady(root) {
-		return nil, fmt.Errorf("未找到完整的离线模型 %s，请解压完整绿色版或填写语音服务地址", opt.ModelID)
+		return nil, fmt.Errorf("未找到完整的离线模型 %s，请重新安装或完整解压便携版", opt.ModelID)
 	}
 	abi := ProbeSherpaNativeABI()
 	if abi == nil {
@@ -124,7 +124,7 @@ func (e *Engine) recognize(ctx context.Context, pcm []float32, sr int, opt Trans
 	}
 	defer abi.Close()
 	if !abi.Ready || strings.TrimPrefix(abi.Version, "v") != "2.0.4" || unsafe.Sizeof(offlineConfig{}) != 640 {
-		return nil, fmt.Errorf("需要 sherpa-onnx 2.0.4 x64，当前 %q", abi.Version)
+		return nil, fmt.Errorf("需要 sherpa-onnx 2.0.4 的 64 位运行库，当前 %q", abi.Version)
 	}
 	cstr := func(s string) *byte { return &[]byte(s + "\x00")[0] }
 	file := func(s string) *byte { return cstr(filepath.Join(root, s)) }

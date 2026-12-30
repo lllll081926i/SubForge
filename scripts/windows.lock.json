@@ -1,8 +1,4 @@
 {
-  "vc.conda": {
-    "url": "https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.44.35208-h818238b_32.conda",
-    "sha256": "e3a3656b70d1202e0d042811ceb743bd0d9f7e00e2acdf824d231b044ef6c0fd"
-  },
   "sherpa.LICENSE": {
     "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE",
     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
@@ -19,10 +15,6 @@
     "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/main/ThirdPartyNotices.txt",
     "sha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270"
   },
-  "ffmpeg.zip": {
-    "url": "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-full_build.zip",
-    "sha256": "b8cdefab5f50590a076c27c2b56b0294a0e6154faded28ba1ba05ebc4f801f57"
-  },
   "vs.zip": {
     "url": "https://github.com/sorayuki/VSFilterMod/releases/download/r5.2.6/VSFilterMod_bin.zip",
     "sha256": "a256dcac5d776d8ab3a592f7ccae7d9151feafb203196fea7836f71b00b48ddd"
@@ -30,10 +22,6 @@
   "qwen.tar.bz2": {
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
     "sha256": "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"
-  },
-  "sherpa.tar.bz2": {
-    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MD-Release-no-tts-lib.tar.bz2",
-    "sha256": "ef80beb418fa56d12c5863397848de3b3dd4fac1e61b7f8dc682174f1ea30ae4"
   },
   "VSFilterMod.LICENSE": {
     "url": "https://raw.githubusercontent.com/sorayuki/VSFilterMod/master/LICENSE",
@@ -176,5 +164,13 @@
   "vssrc.zip": {
     "url": "https://codeload.github.com/sorayuki/VSFilterMod/zip/refs/tags/r5.2.6",
     "sha256": "ccbf5176fe1b7d1d02d8bf743b0da01b3d453cf21b17c8c9e4a9084a16d0ce8f"
+  },
+  "x64-ffmpeg.zip": {
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-gpl-8.1.zip",
+    "sha256": "69f58130894c67902d03a475cc3faec8ed621118f803b32a954d430035762264"
+  },
+  "x64-sherpa.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts-lib.tar.bz2",
+    "sha256": "cb82aa455d4058ab68b64ba0db79f35aabc407c93b679608116555ea1b6a18ae"
   }
 }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 package asr
 
 import (
@@ -108,7 +108,7 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 			TargetPath:  filepath.Join(baseDir, "libs", "ffmpeg.exe 和 ffprobe.exe"),
 			Fallback:    "仍可编辑和导出字幕。打开视频需要 FFmpeg 和 FFprobe",
 			DownloadURL: "https://www.gyan.dev/ffmpeg/builds/",
-			Hint:        "请重新解压绿色包里的 libs 文件夹，保留 ffmpeg.exe 和 ffprobe.exe",
+			Hint:        "请重新安装或完整解压便携版，确认 libs 文件夹内有 ffmpeg.exe 和 ffprobe.exe",
 		},
 		{
 			Name:        "VSFilterMod CSRI DLL (外置高阶 Mod 渲染桥接)",
@@ -148,7 +148,7 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 			TargetPath:  filepath.Join(baseDir, "libs", "sherpa-onnx-c-api.dll"),
 			Fallback:    "支持直连本地 Qwen3-ASR / vLLM / Ollama OpenAI-Compatible HTTP 端点",
 			DownloadURL: "https://github.com/k2-fsa/sherpa-onnx/releases",
-			Hint:        "可选：下载 sherpa-onnx Windows x64 2.0.4 CPU 版放入 libs/ 目录",
+			Hint:        "可选：下载 sherpa-onnx Windows 对应架构的 2.0.4 CPU 版放入 libs/ 目录",
 		},
 		{
 			Name:        "Qwen3-ASR-0.6B INT8 本地模型权重",

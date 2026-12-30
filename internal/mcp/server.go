@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package mcp implements SubForge's AI-Native Model Context Protocol (MCP) server
 // and JSON Function-Calling tool registry, enabling external AI agents (Claude,
 // Gemini, Cursor, Antigravity, Codex, custom LLM pipelines) to directly author
@@ -31,7 +31,7 @@ import (
 const (
 	ProtocolVersion = "2025-03-26"
 	ServerName      = "subforge-mcp"
-	ServerVersion   = "1.0.0"
+	ServerVersion   = "0.1.0"
 )
 
 // ToolDef describes an AI-Native tool exposed via MCP and JSON function-calling schemas.

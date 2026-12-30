@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Package media provides zero-CGO dynamic bindings (purego/Windows DLL) for
 // libass, FFmpeg, and pure-Go PCM/FFT audio waveform & spectrogram analysis.
 package media

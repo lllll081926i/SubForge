@@ -6,3 +6,4 @@ SubForgeData/
 libs/
 csri/
 models/
+__pycache__/
