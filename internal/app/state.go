@@ -113,6 +113,7 @@ type Store struct {
 	TemplateCatIdx   *ui.Signal[int]    // 0=双语规范, 1=VSFilterMod, 2=花字, 3=特效, 4=翻译注释, 5=歌词卡拉OK, 6=自定义
 	FansubIssues     *ui.Signal[[]ass.FansubIssue]
 	TextIssues       *ui.Signal[[]ass.TextCheckIssue]
+	FontUsages       *ui.Signal[[]fx.FontUsage]
 
 	// Custom Templates & Multi-Language Custom Preview Texts (persisted in .subforge_templates.json)
 	CustomTemplates  *ui.Signal[[]ass.CustomTemplate]
@@ -201,6 +202,10 @@ type Store struct {
 	BatchStyleZHOnly  *ui.Signal[bool]
 	BatchIncludeTC    *ui.Signal[bool]
 	BatchLastSummary  *ui.Signal[string]
+	BatchProfileName  *ui.Signal[string]
+	ExportProfiles    *ui.Signal[[]ExportProfile]
+	BatchTasks        *ui.Signal[[]BatchTask]
+	batchCancel       chan struct{}
 
 	// Video Pan, Zoom & Vertical Letterbox Black-Bar Padding (16:9 / 16:10 / 4:3 / Manual Top+Bottom)
 	VideoZoom         *ui.Signal[float64] // 0.5 .. 4.0
@@ -419,6 +424,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		TemplateCatIdx:   ui.NewSignal(0),
 		FansubIssues:     ui.NewSignalFunc([]ass.FansubIssue(nil), func(_, _ []ass.FansubIssue) bool { return false }),
 		TextIssues:       ui.NewSignalFunc([]ass.TextCheckIssue(nil), func(_, _ []ass.TextCheckIssue) bool { return false }),
+		FontUsages:       ui.NewSignalFunc([]fx.FontUsage(nil), func(_, _ []fx.FontUsage) bool { return false }),
 
 		CustomTemplates:  ui.NewSignalFunc(customLib.Templates, func(_, _ []ass.CustomTemplate) bool { return false }),
 		CustomPreviewTxt: ui.NewSignalFunc(customLib.CustomPreviewTxt, func(_, _ map[string]string) bool { return false }),
@@ -469,6 +475,9 @@ func NewStoreWithDataDir(dataDir string) *Store {
 		BatchStyleZHOnly:  ui.NewSignal(false),
 		BatchIncludeTC:    ui.NewSignal(false),
 		BatchLastSummary:  ui.NewSignal("选择要保存的字幕版本"),
+		BatchProfileName:  ui.NewSignal("影视网发布"),
+		ExportProfiles:    ui.NewSignalFunc(loadExportProfiles(filepath.Join(dataDir, "export_profiles.json")), func(_, _ []ExportProfile) bool { return false }),
+		BatchTasks:        ui.NewSignalFunc([]BatchTask(nil), func(_, _ []BatchTask) bool { return false }),
 
 		ShiftModalOpen:     ui.NewSignal(false),
 		ShiftAmount:        ui.NewSignal("500"),
@@ -1063,6 +1072,7 @@ func (s *Store) ApplyNativeFX(kind string) {
 	s.FlushActiveEdit()
 	if kind == "fonts" {
 		usages := fx.AnalyzeFonts(s.Doc)
+		s.FontUsages.Set(usages)
 		missing := 0
 		missingGlyphs := 0
 		totalGlyphs := 0

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/subforge/subforge/internal/ass"
+	"github.com/subforge/subforge/internal/pgs"
 )
 
 func (s *Store) recentProjectsPath() string {
@@ -186,13 +187,34 @@ func (s *Store) StartBatchExportAsync() {
 			s.DispatchUI(func() {
 				s.ExportProgress.Set(pct)
 				s.ExportProgressText.Set(msg)
+				tasks := append([]BatchTask(nil), s.BatchTasks.Peek()...)
+				if len(tasks) > 0 && tasks[len(tasks)-1].Status == "执行中" {
+					tasks[len(tasks)-1].Status = "已完成"
+				}
+				tasks = append(tasks, BatchTask{Name: fname, Status: "执行中"})
+				s.BatchTasks.Set(tasks)
 			})
 		},
+	}
+	s.mu.Lock()
+	s.batchCancel = make(chan struct{})
+	s.mu.Unlock()
+	opts.ShouldCancel = func() bool {
+		s.mu.Lock()
+		ch := s.batchCancel
+		s.mu.Unlock()
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
 	}
 
 	s.ExportBusy.Set(true)
 	s.ExportProgress.Set(0.05)
 	s.ExportProgressText.Set("正在准备导出…")
+	s.BatchTasks.Set([]BatchTask{{Name: "准备导出", Status: "执行中"}})
 
 	go func() {
 		rep, err := RunBatchExport(snap, opts)
@@ -201,6 +223,21 @@ func (s *Store) StartBatchExportAsync() {
 			if err != nil {
 				s.ExportProgress.Set(0)
 				s.ExportProgressText.Set("")
+				status := "失败"
+				if errors.Is(err, pgs.ErrBatchCancelled) {
+					status = "已取消"
+				}
+				tasks := append([]BatchTask(nil), s.BatchTasks.Peek()...)
+				if len(tasks) > 0 {
+					tasks[len(tasks)-1].Status = status
+					tasks[len(tasks)-1].Detail = err.Error()
+				}
+				for i := range tasks {
+					if tasks[i].Status == "排队中" {
+						tasks[i].Status = "未执行"
+					}
+				}
+				s.BatchTasks.Set(tasks)
 				s.BatchLastSummary.Set("无法导出 · " + err.Error())
 				s.Notify(s.BatchLastSummary.Peek())
 				return
@@ -215,10 +252,31 @@ func (s *Store) StartBatchExportAsync() {
 			}
 			s.ExportProgressText.Set(summary)
 			s.BatchLastSummary.Set(summary)
+			tasks := append([]BatchTask(nil), s.BatchTasks.Peek()...)
+			if len(tasks) > 0 && tasks[len(tasks)-1].Status == "执行中" {
+				tasks[len(tasks)-1].Status = "已完成"
+			}
+			s.BatchTasks.Set(tasks)
 			s.Notify(summary)
 			s.ShowNativeToast("导出完成", summary, "", false)
 		})
 	}()
+}
+
+// CancelBatchExport 请求当前导出在完成正在写入的文件后停止。
+func (s *Store) CancelBatchExport() {
+	s.mu.Lock()
+	ch := s.batchCancel
+	s.mu.Unlock()
+	if ch == nil || !s.ExportBusy.Peek() {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+	s.Notify("已请求取消导出，正在收尾当前文件…")
 }
 
 func (s *Store) CanReplace() bool {

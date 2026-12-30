@@ -2,6 +2,7 @@
 package pgs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/subforge/subforge/internal/ass"
 )
+
+var ErrBatchCancelled = errors.New("批量导出已取消")
 
 // ExportResolutionSpec describes one target output resolution for ASS and Blu-ray SUP export.
 type ExportResolutionSpec struct {
@@ -61,7 +64,8 @@ type BatchExportOptions struct {
 	SRT16x9SafeWrap   bool `json:"srt_16x9_safe_wrap"`
 
 	// Optional progress callback invoked before/after each exported artifact (ignored in JSON).
-	OnProgress func(done, total int, currentFile string) `json:"-"`
+	OnProgress   func(done, total int, currentFile string) `json:"-"`
+	ShouldCancel func() bool                               `json:"-"`
 }
 
 // BatchExportItem describes a single artifact produced by RunBatchExport.
@@ -183,10 +187,14 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 	if opts.ExportSUP {
 		plannedTotal += len(styles) * len(scripts) * len(ranges) * len(resList)
 	}
-	emitProgress := func(label string) {
+	emitProgress := func(label string) error {
+		if opts.ShouldCancel != nil && opts.ShouldCancel() {
+			return ErrBatchCancelled
+		}
 		if opts.OnProgress != nil && plannedTotal > 0 {
 			opts.OnProgress(len(rep.Items), plannedTotal, label)
 		}
+		return nil
 	}
 
 	for _, styleKey := range styles {
@@ -239,7 +247,9 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 					Script:       sc,
 					SizeBytes:    sz,
 				})
-				emitProgress(fname)
+				if err := emitProgress(fname); err != nil {
+					return rep, err
+				}
 			}
 
 			// 2. Canonical 16:9 WebVTT
@@ -276,7 +286,9 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 					Script:       sc,
 					SizeBytes:    sz,
 				})
-				emitProgress(fname)
+				if err := emitProgress(fname); err != nil {
+					return rep, err
+				}
 			}
 
 			// 3. Resolution-aware ASS & Blu-ray SUP (720p / 1080p / 4K × SDR / HDR10)
@@ -311,7 +323,9 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 								Script:       sc,
 								SizeBytes:    sz,
 							})
-							emitProgress(fname)
+							if err := emitProgress(fname); err != nil {
+								return rep, err
+							}
 						}
 
 						if opts.ExportSUP {
@@ -378,7 +392,9 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 								ScenaristPassed: &passed,
 								PeakBitrateKbps: peak,
 							})
-							emitProgress(fname)
+							if err := emitProgress(fname); err != nil {
+								return rep, err
+							}
 						}
 					}
 				}

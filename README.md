@@ -2,6 +2,28 @@
 
 面向 Windows x64 的字幕工作台。支持打轴、ASS 排版、母版校验、批量导出和本地语音识别。
 
+[![构建](https://github.com/lllll081926i/SubForge/actions/workflows/windows-release.yml/badge.svg)](https://github.com/lllll081926i/SubForge/actions/workflows/windows-release.yml)
+
+SubForge Studio 采用绿色版交付。界面保持轻量，字幕编辑、视频预览、音频波形和母版输出集中在一个工作台中。
+
+## 界面预览
+
+| 浅色工作台 | 深色工作台 |
+| --- | --- |
+| ![浅色工作台](docs/screenshots/light.png) | ![深色工作台](docs/screenshots/dark.png) |
+
+| ASS 排版与字体检查 | 母版校验与输出 |
+| --- | --- |
+| ![ASS 排版](docs/screenshots/typeset.png) | ![母版校验](docs/screenshots/mastering.png) |
+
+## 已实现的工作流
+
+- ASS 未修改保存时保留原始 BOM、换行、注释、未知区段和附件内容。编辑后使用规范化 ASS 输出，并保留已识别的未知区段。
+- 批量导出支持保存、加载和覆盖命名输出方案。方案只保存导出选择，不包含用户字幕内容。
+- 批量任务显示当前文件、完成状态、失败状态和取消结果。取消会等待正在写入的文件收尾。
+- 字体健康检查显示字体覆盖率、缺失字形和字体文件缺失情况，并支持打包字体。
+- 浅色、深色、跟随系统三态外观和常用模式单击循环切换。
+
 ## 绿色版
 
 完整解压 ZIP 到可写目录。双击 SubForge.exe。保留同级的 portable.flag、libs、csri、models 和 scripts。保持目录结构即可移动应用。程序无需安装、注册滤镜或单独配置系统 PATH。

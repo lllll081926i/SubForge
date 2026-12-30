@@ -166,7 +166,8 @@ func ParseAuto(filename string, r io.Reader) (*Document, SubtitleFormat, error) 
 		doc, err := ParseLRC(strings.NewReader(text))
 		return doc, fmtKind, err
 	default:
-		doc, err := Parse(strings.NewReader(text))
+		// 让 ASS 解析器拿到原始字节，保留 BOM、换行和未修改文件的精确写回能力。
+		doc, err := Parse(bytes.NewReader(raw))
 		return doc, fmtKind, err
 	}
 }

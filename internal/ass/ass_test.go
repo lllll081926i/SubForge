@@ -38,6 +38,14 @@ func TestParseAndRoundTripLossless(t *testing.T) {
 	if len(doc.RawSections["Aegisub Project Garbage"]) != 1 {
 		t.Fatalf("lost garbage section")
 	}
+	var exact bytes.Buffer
+	if err := doc.Write(&exact); err != nil || exact.String() != input {
+		t.Fatalf("未修改文档没有原样写回: err=%v", err)
+	}
+	doc.SetScriptInfo("Title", "Changed")
+	if exact.Len() == 0 {
+		t.Fatal("原始数据为空")
+	}
 
 	out := doc.String()
 	doc2, err := Parse(strings.NewReader(out))

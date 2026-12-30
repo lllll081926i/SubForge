@@ -603,6 +603,29 @@ func nativeFXInspector(store *app.Store) {
 							})
 							mui.Button("导出透明 PNG").Style(StyleGhostBtn, s.Grow(1)).OnClick(func() { _, _ = store.ExportTransparentSubPNG("exports") })
 						})
+						mui.Dynamic(func() {
+							usages := store.FontUsages.Get()
+							if len(usages) == 0 {
+								return
+							}
+							mui.Column().Style(s.Width(s.Fill), s.Gap(4), s.PaddingTop(4)).Children(func() {
+								mui.Text("字体健康").Style(StyleSectionLabel)
+								for _, usage := range usages {
+									col := ColSuccess
+									if usage.Missing || len(usage.MissingGlyphs) > 0 {
+										col = ColWarning
+									}
+									missing := "覆盖完整"
+									if len(usage.MissingGlyphs) > 0 {
+										missing = fmt.Sprintf("缺少 %d 个字形 · %s", len(usage.MissingGlyphs), string(usage.MissingGlyphs[:min(8, len(usage.MissingGlyphs))]))
+									}
+									if usage.Missing {
+										missing = "未找到字体文件"
+									}
+									mui.Text(fmt.Sprintf("%s · %.0f%% · %s", usage.Family, usage.GlyphCoveragePct, missing)).Style(s.FontSize(10), s.TextColor(col), s.NoWrap(true))
+								}
+							})
+						})
 					})
 				}
 			})

@@ -134,6 +134,11 @@ type Document struct {
 	Events       []*Event
 	Extradata    map[int]string
 	Fonts        []EmbeddedFont
+	// OriginalBytes 保留最近一次导入的原始字节。文档未发生修改时直接写回，
+	// 因此不会因为打开并保存而改变 BOM、换行、注释和未知区段。
+	OriginalBytes       []byte
+	OriginalVersion     uint64
+	OriginalFingerprint string
 
 	idIndex map[uint64]int // Lazy O(1) index for FindEventByID
 }
@@ -167,14 +172,17 @@ func NewDocument(playResX, playResY int) *Document {
 
 func (d *Document) Clone() *Document {
 	cp := &Document{
-		Version:      d.Version,
-		SectionOrder: append([]string(nil), d.SectionOrder...),
-		RawSections:  make(map[string][]string, len(d.RawSections)),
-		ScriptInfo:   append([]KVLine(nil), d.ScriptInfo...),
-		Styles:       append([]Style(nil), d.Styles...),
-		Events:       make([]*Event, len(d.Events)),
-		Extradata:    make(map[int]string, len(d.Extradata)),
-		Fonts:        d.Fonts, // CoW share immutable embedded font blobs across undo snapshots!
+		Version:             d.Version,
+		SectionOrder:        append([]string(nil), d.SectionOrder...),
+		RawSections:         make(map[string][]string, len(d.RawSections)),
+		ScriptInfo:          append([]KVLine(nil), d.ScriptInfo...),
+		Styles:              append([]Style(nil), d.Styles...),
+		Events:              make([]*Event, len(d.Events)),
+		Extradata:           make(map[int]string, len(d.Extradata)),
+		Fonts:               d.Fonts, // CoW share immutable embedded font blobs across undo snapshots!
+		OriginalBytes:       append([]byte(nil), d.OriginalBytes...),
+		OriginalVersion:     d.OriginalVersion,
+		OriginalFingerprint: d.OriginalFingerprint,
 	}
 	for k, v := range d.RawSections {
 		cp.RawSections[k] = append([]string(nil), v...)
@@ -347,8 +355,9 @@ func Parse(r io.Reader) (*Document, error) {
 	text := DecodeSubtitleBytes(rawBytes)
 
 	doc := &Document{
-		RawSections: make(map[string][]string),
-		Extradata:   make(map[int]string),
+		RawSections:   make(map[string][]string),
+		Extradata:     make(map[int]string),
+		OriginalBytes: append([]byte(nil), rawBytes...),
 	}
 
 	scanner := bufio.NewScanner(strings.NewReader(text))
@@ -462,6 +471,8 @@ func Parse(r io.Reader) (*Document, error) {
 	if len(doc.Styles) == 0 {
 		doc.Styles = []Style{DefaultStyle()}
 	}
+	doc.OriginalVersion = doc.Version
+	doc.OriginalFingerprint = doc.fingerprint()
 	return doc, nil
 }
 
@@ -613,6 +624,10 @@ func parseEvent(payload string, format []string, isComment bool) (*Event, error)
 
 // Write serializes the Document back into valid ASS v4+ text.
 func (d *Document) Write(w io.Writer) error {
+	if len(d.OriginalBytes) > 0 && d.Version == d.OriginalVersion && d.fingerprint() == d.OriginalFingerprint {
+		_, err := w.Write(d.OriginalBytes)
+		return err
+	}
 	bw := bufio.NewWriter(w)
 	sections := d.SectionOrder
 	if len(sections) == 0 {
@@ -716,6 +731,20 @@ func (d *Document) Write(w io.Writer) error {
 		writeSec("Fonts")
 	}
 	return bw.Flush()
+}
+
+func (d *Document) fingerprint() string {
+	var b strings.Builder
+	for _, kv := range d.ScriptInfo {
+		fmt.Fprintf(&b, "I:%t:%s=%s\n", kv.IsComment, kv.Key, kv.Value)
+	}
+	for _, st := range d.Styles {
+		fmt.Fprintf(&b, "S:%s|%s|%g|%s|%s|%s|%s|%d|%d|%d|%d|%g|%g|%g|%g|%d|%g|%g|%d|%d|%d|%d|%d\n", st.Name, st.Fontname, st.Fontsize, st.PrimaryColour, st.SecondaryColour, st.OutlineColour, st.BackColour, st.Bold, st.Italic, st.Underline, st.StrikeOut, st.ScaleX, st.ScaleY, st.Spacing, st.Angle, st.BorderStyle, st.Outline, st.Shadow, st.Alignment, st.MarginL, st.MarginR, st.MarginV, st.Encoding)
+	}
+	for _, ev := range d.Events {
+		fmt.Fprintf(&b, "E:%t|%d|%d|%d|%s|%s|%d|%d|%d|%s|%s\n", ev.IsComment, ev.Layer, ev.StartMS, ev.EndMS, ev.Style, ev.Actor, ev.MarginL, ev.MarginR, ev.MarginV, ev.Effect, ev.RawText)
+	}
+	return b.String()
 }
 
 func (d *Document) String() string {

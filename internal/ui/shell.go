@@ -375,6 +375,7 @@ func bottomStatusBar(store *app.Store) {
 			rendererButton(store, false)
 			VSep()
 			cycleButton("外观", []modeOption[app.Appearance]{{app.Light, "sun", "浅色"}, {app.Dark, "moon", "深色"}, {app.System, "monitor", "跟随系统"}}, store.Layout.Appearance.Get, store.SetAppearance, false)
+			actionButton("list-video", "任务").Tooltip("查看批量导出任务").Style(StyleFlatBtn).OnClick(func() { store.IOActiveMode.Set(1); store.OpenBatchExportModal() })
 			actionButton("layout-panel-top", "布局").Tooltip("调整工作区布局").Style(StyleFlatBtn).OnClick(func() { store.Layout.ModalOpen.Set(true) })
 			actionButton("keyboard", "快捷键").Tooltip("快捷键  F1").Style(StyleFlatBtn).OnClick(func() { store.HelpModalOpen.Set(true) })
 		})

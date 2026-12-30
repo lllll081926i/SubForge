@@ -141,6 +141,29 @@ func singleImportConvertBody(store *app.Store) {
 
 func batchExportSheetBody(store *app.Store) {
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(14), s.Gap(10)).Children(func() {
+		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			mui.Text("输出方案").Style(StyleSectionLabel)
+			mui.TextInput(store.BatchProfileName).Placeholder("方案名称").Style(StyleMonoInput, s.Width(150))
+			mui.Button("保存方案").Tooltip("保存当前批量导出选择").Style(StyleGhostBtn).OnClick(func() {
+				if err := store.SaveExportProfile(); err != nil {
+					store.Notify(err.Error())
+				} else {
+					store.Notify("已保存输出方案 · " + store.BatchProfileName.Peek())
+				}
+			})
+			menuButton("加载方案", func(m *mui.Menu) {
+				profiles := store.ExportProfiles.Peek()
+				if len(profiles) == 0 {
+					m.Item("还没有保存的方案")
+					return
+				}
+				for _, profile := range profiles {
+					p := profile
+					m.Item(p.Name).OnClick(func() { store.ApplyExportProfile(p); store.Notify("已加载输出方案 · " + p.Name) })
+				}
+			}).Style(StyleFlatBtn)
+		})
+		HairlineH()
 		// Formats (clean 2x2 aligned grid)
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			mui.Text("文件格式").Style(StyleSectionLabel)
@@ -203,6 +226,18 @@ func batchExportSheetBody(store *app.Store) {
 			if store.ExportBusy.Get() {
 				mui.ProgressBar(store.ExportProgress).Style(s.Width(s.Fill), s.Height(6), s.Radius(3))
 				mui.Text(store.ExportProgressText).Style(s.FontSize(11), s.TextColor(ColAccent))
+				mui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+					for _, task := range store.BatchTasks.Get() {
+						color := ColTextMuted
+						if task.Status == "执行中" {
+							color = ColAccent
+						}
+						if task.Status == "失败" {
+							color = ColDanger
+						}
+						mui.Text(task.Status+" · "+task.Name).Style(s.FontSize(10), s.TextColor(color), s.NoWrap(true))
+					}
+				})
 				return
 			}
 			est := estimateBatchFileCount(store)
@@ -210,6 +245,17 @@ func batchExportSheetBody(store *app.Store) {
 				mui.Text(store.BatchLastSummary.Get()).Style(s.FontSize(11), s.TextColor(ColTextMuted))
 				Pill(fmt.Sprintf("预计输出 %d 个文件", est), ColSuccess)
 			})
+			if len(store.BatchTasks.Get()) > 0 {
+				mui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+					for _, task := range store.BatchTasks.Get() {
+						color := ColTextMuted
+						if task.Status == "失败" {
+							color = ColDanger
+						}
+						mui.Text(task.Status+" · "+task.Name).Style(s.FontSize(10), s.TextColor(color), s.NoWrap(true))
+					}
+				})
+			}
 		})
 	})
 
@@ -218,7 +264,7 @@ func batchExportSheetBody(store *app.Store) {
 		mui.Row().Style(s.Gap(8)).Children(func() {
 			mui.Dynamic(func() {
 				if store.ExportBusy.Get() {
-					mui.Button("在后台继续").Style(StyleGhostBtn).OnClick(func() { store.IOModalOpen.Set(false) })
+					mui.Button("取消导出").Style(StyleWarnBtn).OnClick(store.CancelBatchExport)
 					return
 				}
 				mui.Button("关闭").Style(StyleGhostBtn).OnClick(func() { store.IOModalOpen.Set(false) })
