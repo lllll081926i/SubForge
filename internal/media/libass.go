@@ -213,6 +213,14 @@ func (r *ASSRenderer) LoadMemoryFont(name string, data []byte) {
 //  2. Native libass.dll + TrueType/OpenType VSFilterMod compositor for Mod-tagged events.
 //  3. Built-in zero-DLL TrueType/OpenType glyph rasterizer (with outline, shadow, blur, karaoke & Mod tags).
 func (r *ASSRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, height int) ([]byte, error) {
+	return r.RenderCanvasInto(doc, ms, width, height, nil)
+}
+
+// RenderCanvasInto 允许编码器复用私有画布。返回值只在下次写入该画布之前有效。
+func (r *ASSRenderer) RenderCanvasInto(doc *ass.Document, ms int64, width, height int, dst []byte) ([]byte, error) {
+	if dst != nil && len(dst) != width*height*4 {
+		return nil, fmt.Errorf("字幕画布尺寸不匹配")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -240,8 +248,8 @@ func (r *ASSRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heigh
 				}
 			}
 		}
-		canvas := r.renderWithLibassLocked(base, ms, width, height)
-		if len(overlay) > 0 {
+		canvas := r.renderWithLibassLocked(base, ms, width, height, dst)
+		if len(overlay) > 0 && dst == nil {
 			canvas = append([]byte(nil), canvas...)
 		}
 		for _, ev := range overlay {
@@ -251,7 +259,7 @@ func (r *ASSRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heigh
 		}
 		return canvas, nil
 	}
-	return r.renderFallback(doc, ms, width, height)
+	return r.renderFallback(doc, ms, width, height, dst)
 }
 
 // docFingerprint computes a fast, zero-allocation FNV-1a 64-bit hash over the ASS document's
@@ -324,7 +332,15 @@ func docFingerprint(doc *ass.Document) uint64 {
 	return h.Sum64()
 }
 
-func (r *ASSRenderer) renderWithLibassLocked(doc *ass.Document, ms int64, width, height int) []byte {
+func blankCanvas(dst []byte, width, height int) []byte {
+	if dst == nil {
+		return make([]byte, width*height*4)
+	}
+	clear(dst)
+	return dst
+}
+
+func (r *ASSRenderer) renderWithLibassLocked(doc *ass.Document, ms int64, width, height int, dst []byte) []byte {
 	resized := false
 	if width != r.width || height != r.height {
 		r.width, r.height = width, height
@@ -333,7 +349,7 @@ func (r *ASSRenderer) renderWithLibassLocked(doc *ass.Document, ms int64, width,
 		resized = true
 	}
 	if doc == nil {
-		return make([]byte, width*height*4)
+		return blankCanvas(dst, width, height)
 	}
 
 	// Fast-path: check Document.Version if bumped, else zero-alloc streaming fingerprint
@@ -355,9 +371,9 @@ func (r *ASSRenderer) renderWithLibassLocked(doc *ass.Document, ms int64, width,
 		if fp == 0 {
 			fp = docFingerprint(doc)
 		}
-		rawStr := doc.String()
+		rawStr := doc.RenderText()
 		if len(rawStr) == 0 {
-			return make([]byte, width*height*4)
+			return blankCanvas(dst, width, height)
 		}
 		if r.assTrack != 0 {
 			r.fnFreeTrack(r.assTrack)
@@ -373,18 +389,22 @@ func (r *ASSRenderer) renderWithLibassLocked(doc *ass.Document, ms int64, width,
 	}
 
 	if r.assTrack == 0 {
-		return make([]byte, width*height*4)
+		return blankCanvas(dst, width, height)
 	}
 
 	var detectChange int32
 	imgList := r.fnRenderFrame(r.assRend, r.assTrack, ms, &detectChange)
-	if !resized && !trackReloaded && detectChange == 0 && r.hasLastCanvas && r.lastCanvasW == width && r.lastCanvasH == height {
+	if dst == nil && !resized && !trackReloaded && detectChange == 0 && r.hasLastCanvas && r.lastCanvasW == width && r.lastCanvasH == height {
 		return r.lastCanvas
 	}
 
-	canvas := make([]byte, width*height*4)
+	canvas := blankCanvas(dst, width, height)
 	for img := imgList; img != nil; img = img.Next {
 		blendASSImage(canvas, width, height, img)
+	}
+	if dst != nil {
+		r.hasLastCanvas = false
+		return canvas
 	}
 	r.lastCanvas = canvas
 	r.lastCanvasW = width
@@ -509,8 +529,8 @@ func (r *ASSRenderer) GlyphWarnings(doc *ass.Document) map[uint64]string {
 
 // renderFallback renders real TrueType/OpenType CJK/Latin/Japanese glyphs with circular outline,
 // shadow, blur, karaoke sweep & VSFilterMod extensions when libass.dll is not installed.
-func (r *ASSRenderer) renderFallback(doc *ass.Document, ms int64, width, height int) ([]byte, error) {
-	canvas := make([]byte, width*height*4)
+func (r *ASSRenderer) renderFallback(doc *ass.Document, ms int64, width, height int, dst []byte) ([]byte, error) {
+	canvas := blankCanvas(dst, width, height)
 	if doc != nil {
 		for _, ev := range doc.Events {
 			if ev.IsComment || ms < ev.StartMS || ms >= ev.EndMS || ass.StripTags(ev.RawText) == "" {

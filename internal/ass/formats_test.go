@@ -126,3 +126,38 @@ func TestSubtitleFormatsBidirectionalAndEdgeCases(t *testing.T) {
 		t.Fatalf("VTT->ASS failed: rep=%+v err=%v", rep3, err)
 	}
 }
+
+func TestSnapshotSourceAndTimePrecision(t *testing.T) {
+	src := SampleDocument()
+	src.Fonts = []EmbeddedFont{{FileName: "test.ttf", Lines: []string{"ABC"}}}
+	src.RawSections["附加信息"] = []string{"原值"}
+	src.SectionOrder = append(src.SectionOrder, "附加信息")
+	raw := []byte{0xff, 0xfe}
+	for _, ch := range utf16.Encode([]rune(src.String())) {
+		raw = binary.LittleEndian.AppendUint16(raw, ch)
+	}
+	d, err := Parse(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Events[0].LowConfWords = []string{"原文"}
+	c := d.Clone()
+	if !bytes.Equal([]byte(c.String()), raw) || strings.ContainsRune(c.RenderText(), 0) {
+		t.Fatal("原始字节或渲染编码错误")
+	}
+	c.Events[0].LowConfWords[0] = "修正"
+	c.Fonts[0].Lines[0] = "DEF"
+	if !strings.Contains(c.String(), "DEF") || d.Events[0].LowConfWords[0] != "原文" || !bytes.Equal([]byte(d.String()), raw) {
+		t.Fatal("快照未隔离")
+	}
+	c = d.Clone()
+	c.RawSections["附加信息"][0] = "修改"
+	if !strings.Contains(c.String(), "修改") {
+		t.Fatal("额外区段修改未保存")
+	}
+	for ms, want := range map[int64]string{-1: "0:00:00.00", 59995: "0:01:00.00", 3599995: "1:00:00.00", 360000005: "100:00:00.01"} {
+		if got := FormatTimestamp(ms); got != want {
+			t.Fatalf("时间 %d 得到 %s", ms, got)
+		}
+	}
+}

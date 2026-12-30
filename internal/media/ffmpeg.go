@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ type ChapterInfo struct {
 type VideoMeta struct {
 	Path            string
 	Container       string
+	startSeconds    float64
 	Codec           string // h264, hevc, av1, vp9, mpeg2video, prores, ...
 	Profile         string // Main 10, High 10, High, ...
 	PixelFormat     string // yuv420p, yuv420p10le, yuv422p10le, ...
@@ -198,17 +200,86 @@ type FrameYUV struct {
 // VideoDecoder manages hardware-accelerated exact-frame seeking, VFR/CFR timecode tables,
 // HDR→SDR tone-mapping, and LRU YUV420p frame caching.
 type VideoDecoder struct {
-	mu         sync.Mutex
-	meta       VideoMeta
-	ffLib      LibraryHandle
-	hasFile    bool
-	toneMapHDR bool
-	previewW   int
-	previewH   int
-	letterbox  LetterboxConfig
-	cache      map[int64]*FrameYUV
-	order      []int64
-	maxLRU     int
+	mu           sync.Mutex
+	meta         VideoMeta
+	seekMu       sync.Mutex
+	seekStream   *VideoStream
+	seekNext     int64
+	seekRevision uint64
+	seekIdle     *time.Timer
+	closed       bool
+	revision     uint64
+	cancelSeek   context.CancelFunc
+	hasFile      bool
+	toneMapHDR   bool
+	previewW     int
+	previewH     int
+	letterbox    LetterboxConfig
+	cache        map[int64]*FrameYUV
+	order        []int64
+	maxLRU       int
+}
+
+type packetTimecodeCacheEntry struct {
+	Size      int64
+	ModTime   int64
+	Keyframes []int64
+	PTS       []int64
+	VFR       bool
+}
+
+var packetTimecodeCache = struct {
+	sync.Mutex
+	items map[string]packetTimecodeCacheEntry
+}{items: make(map[string]packetTimecodeCacheEntry)}
+
+var hardwareAccelCache struct {
+	sync.Mutex
+	path   string
+	values []string
+}
+
+type ToolNotFoundError struct{ Name string }
+
+func (e *ToolNotFoundError) Error() string {
+	return fmt.Sprintf("未找到 %s。请重新解压绿色包，确认程序旁的 libs 文件夹内有 ffmpeg.exe 和 ffprobe.exe", e.Name)
+}
+
+// 诊断和实际运行共用相同顺序。工作目录不参与查找。
+func MediaToolPath(base, name string) string {
+	for _, dir := range []string{filepath.Join(base, "libs"), base, strings.TrimSpace(os.Getenv("SUBFORGE_FFMPEG_DIR"))} {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		path := filepath.Join(dir, name+exeSuffix())
+		if fileExists(path) {
+			return path
+		}
+	}
+	if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
+		return path
+	}
+	return ""
+}
+
+func mediaToolPath(name string) string {
+	exe, _ := os.Executable()
+	return MediaToolPath(filepath.Dir(exe), name)
+}
+
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+func fileExists(path string) bool { st, err := os.Stat(path); return err == nil && !st.IsDir() }
+
+func requireMediaTool(name string) error {
+	if mediaToolPath(name) != "" {
+		return nil
+	}
+	return &ToolNotFoundError{Name: name}
 }
 
 func safeLocalMediaInput(path string) (string, error) {
@@ -229,28 +300,37 @@ func safeLocalMediaInput(path string) (string, error) {
 
 // DetectHardwareAccels queries FFmpeg for supported hardware video decoders on this machine.
 func DetectHardwareAccels() []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, err := mediaCommand(ctx, "ffmpeg", "-hide_banner", "-hwaccels").Output()
-	if err != nil {
+	path := mediaToolPath("ffmpeg")
+	if path == "" {
 		return nil
 	}
-	var accels []string
-	started := false
-	for _, line := range strings.Split(string(out), "\n") {
-		l := strings.TrimSpace(line)
-		if l == "" {
-			continue
+	hardwareAccelCache.Lock()
+	defer hardwareAccelCache.Unlock()
+	if path != hardwareAccelCache.path {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := mediaCommand(ctx, "ffmpeg", "-hide_banner", "-hwaccels").Output()
+		if err != nil {
+			return nil
 		}
-		if strings.HasPrefix(strings.ToLower(l), "hardware acceleration methods") {
-			started = true
-			continue
-		}
-		if started {
-			accels = append(accels, l)
+		hardwareAccelCache.path = path
+		hardwareAccelCache.values = nil
+		started := false
+		for _, line := range strings.Split(string(out), "\n") {
+			l := strings.TrimSpace(line)
+			if l == "" {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(l), "hardware acceleration methods") {
+				started = true
+				continue
+			}
+			if started {
+				hardwareAccelCache.values = append(hardwareAccelCache.values, l)
+			}
 		}
 	}
-	return accels
+	return append([]string(nil), hardwareAccelCache.values...)
 }
 
 // SelectBestHWAccel chooses the optimal native GPU decode backend for the current OS.
@@ -274,8 +354,7 @@ func SelectBestHWAccel(available []string) HWAccelMode {
 }
 
 func NewDemoVideoDecoder() *VideoDecoder {
-	hw := DetectHardwareAccels()
-	best := SelectBestHWAccel(hw)
+	best := HWAccelCPU
 	return &VideoDecoder{
 		meta: VideoMeta{
 			Path:        "Demo_1080p_23.976fps.mkv",
@@ -298,8 +377,7 @@ func NewDemoVideoDecoder() *VideoDecoder {
 			HDRFormat:   "SDR",
 			ColorMatrix: "BT.709",
 			HWAccel:     best,
-			AvailableHW: hw,
-			DecoderName: fmt.Sprintf("Demo 10-bit HEVC · HW=%s (打开本地 MKV/MP4 启用原生硬件解码)", best),
+			DecoderName: "示例画面",
 		},
 		toneMapHDR: true,
 		previewW:   640,
@@ -309,13 +387,30 @@ func NewDemoVideoDecoder() *VideoDecoder {
 	}
 }
 
-// OpenVideo probes a real video file (MKV/MP4/MOV/M2TS/WebM/TS) via ffprobe + native avcodec probe,
-// extracts exact keyframes, VFR/CFR frame timecodes, HDR/color metadata, chapters, and audio/sub streams.
+// OpenVideo 为同步调用者准备完整时间表。
 func OpenVideo(path string) (*VideoDecoder, error) {
 	return OpenVideoWithHWAccel(path, HWAccelAuto)
 }
 
 func OpenVideoWithHWAccel(path string, requestedHW HWAccelMode) (*VideoDecoder, error) {
+	v, err := OpenVideoPreview(context.Background(), path, requestedHW)
+	if err == nil {
+		v.IndexFrames(context.Background())
+		if len(v.meta.AvailableHW) == 0 && (requestedHW == HWAccelAuto || requestedHW == "") {
+			v.meta.AvailableHW = DetectHardwareAccels()
+		}
+	}
+	return v, err
+}
+
+// OpenVideoPreview 只读取容器和轨道信息。界面可以先显示首帧，再建立时间表。
+func OpenVideoPreview(ctx context.Context, path string, requestedHW HWAccelMode) (*VideoDecoder, error) {
+	if err := requireMediaTool("ffprobe"); err != nil {
+		return nil, err
+	}
+	if err := requireMediaTool("ffmpeg"); err != nil {
+		return nil, err
+	}
 	safePath, err := safeLocalMediaInput(path)
 	if err != nil {
 		return nil, err
@@ -328,37 +423,43 @@ func OpenVideoWithHWAccel(path string, requestedHW HWAccelMode) (*VideoDecoder, 
 		maxLRU:     96,
 		hasFile:    true,
 	}
-	if lib, err := OpenLibrary("avcodec-61.dll", "avcodec-60.dll", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so"); err == nil {
-		vd.ffLib = lib
-	}
-	availHW := DetectHardwareAccels()
-	chosenHW := requestedHW
-	if chosenHW == "" || chosenHW == HWAccelAuto {
-		chosenHW = SelectBestHWAccel(availHW)
-	}
-
-	meta, err := probeFullMedia(safePath)
+	meta, err := probeFullMedia(ctx, safePath)
 	if err != nil {
-		return nil, fmt.Errorf("probe video %s: %w", path, err)
+		return nil, fmt.Errorf("无法读取视频信息 · %w", err)
+	}
+	chosenHW := requestedHW
+	var availHW []string
+	if chosenHW == "" || chosenHW == HWAccelAuto {
+		// 常见 H.264 预览的硬件初始化和回读开销较大，保留重负载片源的硬件解码。
+		if meta.Codec == "h264" && meta.Width <= 1920 && meta.Height <= 1080 && meta.BitDepth <= 8 && !meta.IsHDR && meta.FPS() <= 30 && runtime.GOMAXPROCS(0) >= 8 {
+			chosenHW = HWAccelCPU
+		} else {
+			availHW = DetectHardwareAccels()
+			chosenHW = SelectBestHWAccel(availHW)
+		}
 	}
 	meta.HWAccel = chosenHW
 	meta.AvailableHW = availHW
-	if vd.ffLib != nil {
-		meta.DecoderName = fmt.Sprintf("FFmpeg %s/%d-bit · HW=%s (native %s)", strings.ToUpper(meta.Codec), meta.BitDepth, chosenHW, vd.ffLib.Path())
-	} else {
-		meta.DecoderName = fmt.Sprintf("FFmpeg %s/%d-bit · HW=%s", strings.ToUpper(meta.Codec), meta.BitDepth, chosenHW)
-	}
+	meta.DecoderName = decoderName(meta)
 	vd.meta = meta
 	return vd, nil
 }
 
+func decoderName(m VideoMeta) string {
+	return fmt.Sprintf("FFmpeg %s/%d-bit · HW=%s", strings.ToUpper(m.Codec), m.BitDepth, m.HWAccel)
+}
+
 type ffprobeJSON struct {
 	Format struct {
+		StartTime  string `json:"start_time"`
 		FormatName string `json:"format_name"`
 		Duration   string `json:"duration"`
 	} `json:"format"`
 	Streams []struct {
-		Index          int               `json:"index"`
+		Index       int `json:"index"`
+		Disposition struct {
+			Picture int `json:"attached_pic"`
+		} `json:"disposition"`
 		CodecType      string            `json:"codec_type"`
 		CodecName      string            `json:"codec_name"`
 		Profile        string            `json:"profile"`
@@ -385,20 +486,21 @@ type ffprobeJSON struct {
 	} `json:"chapters"`
 }
 
-func probeFullMedia(path string) (VideoMeta, error) {
+func probeFullMedia(parent context.Context, path string) (VideoMeta, error) {
+	if err := requireMediaTool("ffprobe"); err != nil {
+		return VideoMeta{}, err
+	}
 	safePath, err := safeLocalMediaInput(path)
 	if err != nil {
 		return VideoMeta{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	cmd := mediaCommand(ctx, "ffprobe",
 		"-v", "error",
 		"-protocol_whitelist", "file",
 		"-print_format", "json",
-		"-show_format",
-		"-show_streams",
-		"-show_chapters",
+		"-show_entries", "format=format_name,start_time,duration:stream=index,codec_type,codec_name,profile,pix_fmt,width,height,sample_aspect_ratio,display_aspect_ratio,r_frame_rate,avg_frame_rate,nb_frames,bits_per_raw_sample,color_space,color_transfer,color_primaries,channels,sample_rate:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
 		"-i", safePath,
 	)
 	out, err := cmd.Output()
@@ -421,6 +523,7 @@ func probeFullMedia(path string) (VideoMeta, error) {
 		HDRFormat:   "SDR",
 		ColorMatrix: "BT.709",
 	}
+	meta.startSeconds, _ = strconv.ParseFloat(parsed.Format.StartTime, 64)
 	if sec, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil && sec > 0 {
 		meta.DurationMS = int64(math.Round(sec * 1000))
 	}
@@ -429,7 +532,7 @@ func probeFullMedia(path string) (VideoMeta, error) {
 	for _, st := range parsed.Streams {
 		switch st.CodecType {
 		case "video":
-			if videoFound {
+			if videoFound || st.Disposition.Picture != 0 || st.Width <= 0 || st.Height <= 0 {
 				continue
 			}
 			videoFound = true
@@ -490,6 +593,9 @@ func probeFullMedia(path string) (VideoMeta, error) {
 		}
 	}
 
+	if !videoFound {
+		return VideoMeta{}, fmt.Errorf("文件中没有可播放的视频轨道")
+	}
 	for _, ch := range parsed.Chapters {
 		sSec, _ := strconv.ParseFloat(ch.StartTime, 64)
 		eSec, _ := strconv.ParseFloat(ch.EndTime, 64)
@@ -500,69 +606,114 @@ func probeFullMedia(path string) (VideoMeta, error) {
 		})
 	}
 
-	// Probe exact keyframes and VFR/CFR frame timestamps (fast packet-level scan, zero decoding!)
-	kfs, ptsList, isVFR := probePacketTimecodes(path)
-	if len(kfs) > 0 {
-		meta.KeyframesMS = kfs
-	}
-	if len(ptsList) > 0 {
-		meta.FramePTSMS = ptsList
-		meta.FrameCount = int64(len(ptsList))
-		meta.IsVFR = isVFR
-		if len(ptsList) > 1 && ptsList[len(ptsList)-1] > ptsList[0] {
-			meta.AvgFPS = float64(len(ptsList)-1) * 1000.0 / float64(ptsList[len(ptsList)-1]-ptsList[0])
-		}
-	}
+	meta.IsVFR = likelyVariableRate(parsed)
 	if meta.FrameCount <= 0 && meta.DurationMS > 0 {
-		meta.FrameCount = meta.FrameIndexAt(meta.DurationMS)
+		meta.FrameCount = int64(math.Round(meta.FPS() * float64(meta.DurationMS) / 1000))
 	}
 	return meta, nil
 }
 
+// 不根据平均帧率省略长片的时间戳。完成后统一替换只读切片。
+func (v *VideoDecoder) IndexFrames(ctx context.Context) bool {
+	m := v.Meta()
+	if !v.hasFile || len(m.FramePTSMS) > 0 {
+		return len(m.FramePTSMS) > 0
+	}
+	keys, pts, vfr := probePacketTimecodes(ctx, m.Path, m.startSeconds)
+	if len(pts) == 0 || ctx.Err() != nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.closed {
+		return false
+	}
+	// 取消仍在用估算帧率定位的请求。首帧始终从片头读取，可继续使用。
+	v.invalidateLocked()
+	first := v.cache[0]
+	clear(v.cache)
+	v.order = nil
+	if first != nil {
+		v.cache[0] = first
+		v.order = append(v.order, 0)
+	}
+	v.meta.KeyframesMS = keys
+	v.meta.FramePTSMS = pts
+	v.meta.FrameCount = int64(len(pts))
+	v.meta.IsVFR = vfr
+	if last := pts[len(pts)-1]; last > pts[0] {
+		v.meta.AvgFPS = float64(len(pts)-1) * 1000 / float64(last-pts[0])
+	}
+	return true
+}
+
+func likelyVariableRate(parsed ffprobeJSON) bool {
+	for _, st := range parsed.Streams {
+		if st.CodecType != "video" || st.Disposition.Picture != 0 {
+			continue
+		}
+		rn, rd, rok := parseRational(st.RFrameRate)
+		an, ad, aok := parseRational(st.AvgFrameRate)
+		if rok && aok && rd > 0 && ad > 0 {
+			r := float64(rn) / float64(rd)
+			a := float64(an) / float64(ad)
+			if r > 0 && math.Abs(r-a)/r > 0.001 {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
 // probePacketTimecodes scans video packet headers (no video decode!) to collect exact
 // keyframe timestamps and full per-frame PTS for VFR detection & exact frame-to-ms mapping.
-func probePacketTimecodes(path string) (keyframesMS []int64, framePTSMS []int64, isVFR bool) {
+func probePacketTimecodes(parent context.Context, path string, startSeconds float64) (keyframesMS []int64, framePTSMS []int64, isVFR bool) {
+	if err := requireMediaTool("ffprobe"); err != nil {
+		return nil, nil, false
+	}
 	safePath, err := safeLocalMediaInput(path)
 	if err != nil {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	st, statErr := os.Stat(safePath)
+	if statErr == nil {
+		packetTimecodeCache.Lock()
+		if cached, ok := packetTimecodeCache.items[safePath]; ok && cached.Size == st.Size() && cached.ModTime == st.ModTime().UnixNano() {
+			packetTimecodeCache.Unlock()
+			return append([]int64(nil), cached.Keyframes...), append([]int64(nil), cached.PTS...), cached.VFR
+		}
+		packetTimecodeCache.Unlock()
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	cmd := mediaCommand(ctx, "ffprobe",
-		"-v", "error",
-		"-protocol_whitelist", "file",
-		"-select_streams", "v:0",
-		"-show_entries", "packet=pts_time,flags",
-		"-of", "csv=p=0",
-		"-i", safePath,
-	)
-	out, err := cmd.Output()
-	if err != nil {
+	cmd := mediaCommand(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", "-i", safePath)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
 		return nil, nil, false
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	sc := bufio.NewScanner(pipe)
+	for sc.Scan() {
+		stamp, flags, _ := strings.Cut(sc.Text(), ",")
+		sec, e := strconv.ParseFloat(stamp, 64)
+		if e != nil {
 			continue
 		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 1 {
-			continue
-		}
-		sec, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-		if err != nil {
-			continue
-		}
-		ms := int64(math.Round(sec * 1000.0))
+		ms := int64(math.Round((sec - startSeconds) * 1000))
 		framePTSMS = append(framePTSMS, ms)
-		if len(parts) >= 2 && strings.Contains(parts[1], "K") {
+		if strings.HasPrefix(flags, "K") {
 			keyframesMS = append(keyframesMS, ms)
 		}
 	}
-	sort.Slice(framePTSMS, func(i, j int) bool { return framePTSMS[i] < framePTSMS[j] })
-	sort.Slice(keyframesMS, func(i, j int) bool { return keyframesMS[i] < keyframesMS[j] })
-
-	// Detect VFR: check if frame intervals vary by more than ±12ms (excludes normal 23.976 41/42ms rounding)
+	if sc.Err() != nil {
+		cancel()
+	}
+	if cmd.Wait() != nil || sc.Err() != nil || len(framePTSMS) == 0 {
+		return nil, nil, false
+	}
+	slices.Sort(framePTSMS)
+	slices.Sort(keyframesMS)
+	// 允许毫秒取整误差，同时识别 50/60 fps 混合片源。
 	if len(framePTSMS) >= 4 {
 		minDelta := int64(math.MaxInt64)
 		maxDelta := int64(0)
@@ -578,9 +729,20 @@ func probePacketTimecodes(path string) (keyframesMS []int64, framePTSMS []int64,
 				maxDelta = d
 			}
 		}
-		if maxDelta > minDelta+12 {
+		if maxDelta > minDelta+2 {
 			isVFR = true
 		}
+	}
+	if end, e := os.Stat(safePath); statErr == nil && e == nil && end.Size() == st.Size() && end.ModTime().Equal(st.ModTime()) && len(framePTSMS) <= 1000000 {
+		packetTimecodeCache.Lock()
+		if len(packetTimecodeCache.items) >= 4 {
+			for key := range packetTimecodeCache.items {
+				delete(packetTimecodeCache.items, key)
+				break
+			}
+		}
+		packetTimecodeCache.items[safePath] = packetTimecodeCacheEntry{Size: st.Size(), ModTime: st.ModTime().UnixNano(), Keyframes: append([]int64(nil), keyframesMS...), PTS: append([]int64(nil), framePTSMS...), VFR: isVFR}
+		packetTimecodeCache.Unlock()
 	}
 	return keyframesMS, framePTSMS, isVFR
 }
@@ -622,6 +784,10 @@ func (v *VideoDecoder) Meta() VideoMeta {
 func (v *VideoDecoder) SetToneMapHDR(enabled bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.toneMapHDR == enabled {
+		return
+	}
+	v.invalidateLocked()
 	v.toneMapHDR = enabled
 	v.cache = make(map[int64]*FrameYUV)
 	v.order = nil
@@ -635,6 +801,10 @@ func (v *VideoDecoder) SetLetterbox(cfg LetterboxConfig) {
 	if cfg.Mode == "" {
 		cfg.Mode = LetterboxNone
 	}
+	if v.letterbox == cfg {
+		return
+	}
+	v.invalidateLocked()
 	v.letterbox = cfg
 	v.cache = make(map[int64]*FrameYUV, max(96, v.maxLRU))
 	v.order = nil
@@ -662,34 +832,66 @@ func (v *VideoDecoder) CacheLen() int {
 	return len(v.cache)
 }
 
-// DecodeFrame returns an exact YUV420p frame for frameIdx (with 96-frame true LRU cache,
-// native hardware acceleration when available, and automatic HDR→SDR tone-mapping).
-func (v *VideoDecoder) DecodeFrame(frameIdx int64) (*FrameYUV, error) {
+func (v *VideoDecoder) invalidateLocked() {
+	v.revision++
+	if v.cancelSeek != nil {
+		v.cancelSeek()
+		v.cancelSeek = nil
+	}
+}
+
+func (v *VideoDecoder) CachedFrame(idx int64) *FrameYUV {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if f, ok := v.cache[frameIdx]; ok {
-		// Promote hit to most-recently-used tail
-		for i, k := range v.order {
-			if k == frameIdx {
-				v.order = append(v.order[:i], v.order[i+1:]...)
-				v.order = append(v.order, frameIdx)
-				break
-			}
+	f := v.cache[idx]
+	if f != nil && v.order[len(v.order)-1] != idx {
+		if i := slices.Index(v.order, idx); i >= 0 {
+			copy(v.order[i:], v.order[i+1:])
+			v.order[len(v.order)-1] = idx
 		}
+	}
+	return f
+}
+
+func (v *VideoDecoder) IsFile() bool { return v.hasFile }
+
+func (v *VideoDecoder) DecodeFrame(frameIdx int64) (*FrameYUV, error) {
+	if f := v.CachedFrame(frameIdx); f != nil {
 		return f, nil
 	}
+	v.seekMu.Lock()
+	defer v.seekMu.Unlock()
+	if f := v.CachedFrame(frameIdx); f != nil {
+		return f, nil
+	}
+	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		return nil, os.ErrClosed
+	}
+	revision := v.revision
 	var frame *FrameYUV
-	if v.hasFile {
+	if !v.hasFile {
+		frame = v.synthYUVFrame(frameIdx)
+		v.mu.Unlock()
+	} else {
+		v.mu.Unlock()
 		var err error
-		frame, err = v.decodeFrameViaFFmpeg(frameIdx, v.meta.HWAccel)
-		if err != nil && v.meta.HWAccel != HWAccelCPU {
-			frame, err = v.decodeFrameViaFFmpeg(frameIdx, HWAccelCPU)
-		}
+		frame, err = v.seekFrame(frameIdx, revision)
 		if err != nil {
+			v.mu.Lock()
+			stale := v.revision != revision
+			v.mu.Unlock()
+			if stale {
+				return nil, context.Canceled
+			}
 			return nil, fmt.Errorf("第 %d 帧解码失败：%w", frameIdx, err)
 		}
-	} else {
-		frame = v.synthYUVFrame(frameIdx)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if revision != v.revision {
+		return nil, context.Canceled
 	}
 	if v.maxLRU <= 0 {
 		v.maxLRU = 96
@@ -723,64 +925,68 @@ func (v *VideoDecoder) previewDimensionsLocked() (int, int) {
 	return roundEvenInt(w), h
 }
 
-func (v *VideoDecoder) decodeFrameViaFFmpeg(frameIdx int64, hw HWAccelMode) (*FrameYUV, error) {
-	w, h := v.previewDimensionsLocked()
-	sec := float64(v.meta.TimeAtFrame(frameIdx)) / 1000.0
-	padVF := BuildFFmpegLetterboxVF(v.meta.Width, v.meta.Height, v.letterbox)
-	prefix := ""
-	if padVF != "" {
-		prefix = padVF + ","
+// 相邻定位复用解码进程。只预读到请求位置，暂停后关闭管道释放文件。
+func (v *VideoDecoder) seekFrame(idx int64, revision uint64) (*FrameYUV, error) {
+	if v.seekIdle != nil {
+		v.seekIdle.Stop()
+		v.seekIdle = nil
 	}
-	vf := fmt.Sprintf("%sscale=%d:%d:flags=bilinear,format=yuv420p", prefix, w, h)
-	if v.meta.IsHDR && v.toneMapHDR {
-		vf = fmt.Sprintf("%sscale=%d:%d:flags=bilinear,zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p", prefix, w, h)
+	if v.seekStream != nil && (v.seekRevision != revision || idx < v.seekNext || idx-v.seekNext > 8) {
+		v.releaseSeek()
 	}
-
-	buildArgs := func(filter string) []string {
-		args := []string{"-v", "error", "-protocol_whitelist", "file"}
-		if hw != "" && hw != HWAccelCPU && hw != HWAccelAuto {
-			args = append(args, "-hwaccel", string(hw))
+	if v.seekStream == nil {
+		v.mu.Lock()
+		if v.revision != revision {
+			v.mu.Unlock()
+			return nil, context.Canceled
 		}
-		args = append(args,
-			"-ss", fmt.Sprintf("%.4f", sec),
-			"-i", v.meta.Path,
-			"-frames:v", "1",
-			"-vf", filter,
-			"-f", "rawvideo",
-			"-pix_fmt", "yuv420p",
-			"pipe:1",
-		)
-		return args
+		ctx, cancel := context.WithCancel(context.Background())
+		v.cancelSeek = cancel
+		v.mu.Unlock()
+		stream, err := v.OpenStreamContext(ctx, idx)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		v.seekStream, v.seekNext, v.seekRevision = stream, idx, revision
 	}
+	for {
+		f, err := v.seekStream.NextFrame()
+		if err != nil {
+			v.releaseSeek()
+			return nil, err
+		}
+		v.seekNext = f.FrameIndex + 1
+		if f.FrameIndex >= idx {
+			var idle *time.Timer
+			idle = time.AfterFunc(2*time.Second, func() {
+				v.seekMu.Lock()
+				defer v.seekMu.Unlock()
+				if v.seekIdle == idle {
+					v.releaseSeek()
+				}
+			})
+			v.seekIdle = idle
+			return f, nil
+		}
+	}
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	raw, err := mediaCommand(ctx, "ffmpeg", buildArgs(vf)...).Output()
-	if err != nil && v.meta.IsHDR && v.toneMapHDR {
-		simpleVF := fmt.Sprintf("%sscale=%d:%d:flags=bilinear,format=yuv420p", prefix, w, h)
-		ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel2()
-		raw, err = mediaCommand(ctx2, "ffmpeg", buildArgs(simpleVF)...).Output()
+func (v *VideoDecoder) releaseSeek() {
+	if v.seekIdle != nil {
+		v.seekIdle.Stop()
+		v.seekIdle = nil
 	}
-	if err != nil {
-		return nil, err
+	v.mu.Lock()
+	if v.cancelSeek != nil {
+		v.cancelSeek()
+		v.cancelSeek = nil
 	}
-	ySize := w * h
-	uvSize := (w / 2) * (h / 2)
-	if len(raw) < ySize+2*uvSize {
-		return nil, io.ErrUnexpectedEOF
+	v.mu.Unlock()
+	if v.seekStream != nil {
+		v.seekStream.Close()
+		v.seekStream = nil
 	}
-	return &FrameYUV{
-		FrameIndex: frameIdx,
-		PTSMS:      v.meta.TimeAtFrame(frameIdx),
-		Width:      w,
-		Height:     h,
-		Y:          raw[:ySize],
-		U:          raw[ySize : ySize+uvSize],
-		V:          raw[ySize+uvSize : ySize+2*uvSize],
-		StrideY:    w,
-		StrideUV:   w / 2,
-	}, nil
 }
 
 //go:embed dusk.jpg
@@ -830,11 +1036,14 @@ func (v *VideoDecoder) synthYUVFrame(frameIdx int64) *FrameYUV {
 
 func (v *VideoDecoder) Close() error {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.ffLib != nil {
-		_ = v.ffLib.Close()
-		v.ffLib = nil
-	}
+	v.closed = true
+	v.invalidateLocked()
+	v.cache = nil
+	v.order = nil
+	v.mu.Unlock()
+	v.seekMu.Lock()
+	v.releaseSeek()
+	v.seekMu.Unlock()
 	return nil
 }
 
@@ -845,6 +1054,13 @@ func ExtractPCM16kMono(mediaPath string) ([]float32, error) {
 }
 
 func ExtractPCMStream(mediaPath string, audioStreamIndex int, sampleRate int) ([]float32, error) {
+	return ExtractPCMContext(context.Background(), mediaPath, audioStreamIndex, sampleRate, 0)
+}
+
+func ExtractPCMContext(parent context.Context, mediaPath string, audioStreamIndex, sampleRate int, durationMS int64) ([]float32, error) {
+	if err := requireMediaTool("ffmpeg"); err != nil {
+		return nil, err
+	}
 	safePath, err := safeLocalMediaInput(mediaPath)
 	if err != nil {
 		return nil, err
@@ -852,10 +1068,10 @@ func ExtractPCMStream(mediaPath string, audioStreamIndex int, sampleRate int) ([
 	if sampleRate <= 0 {
 		sampleRate = 16000
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
 	cmd := mediaCommand(ctx, "ffmpeg",
-		"-v", "error",
+		"-nostdin", "-v", "error", "-vn", "-sn", "-dn",
 		"-protocol_whitelist", "file",
 		"-i", safePath,
 		"-map", fmt.Sprintf("0:a:%d", max(0, audioStreamIndex)),
@@ -864,21 +1080,51 @@ func ExtractPCMStream(mediaPath string, audioStreamIndex int, sampleRate int) ([
 		"-f", "f32le",
 		"pipe:1",
 	)
-	raw, err := cmd.Output()
+	// 仅保留浮点采样，分块转换，避免同时持有整条音轨的两份副本。
+	pipe, err := startMediaPipe(cmd)
 	if err != nil {
 		return nil, err
 	}
-	n := len(raw) / 4
-	samples := make([]float32, n)
-	for i := 0; i < n; i++ {
-		bits := binary.LittleEndian.Uint32(raw[i*4 : i*4+4])
-		samples[i] = math.Float32frombits(bits)
+	defer pipe.Close()
+	// 限制首次分配。收到足够多的实际采样后，再为长片预留剩余空间。
+	expected := min(int64(128<<20), min(max(int64(0), durationMS), int64(3*60*60*1000))*int64(sampleRate)/1000+8192)
+	capacity := min(int64(16<<20), expected)
+	samples := make([]float32, 0, capacity)
+	var buf [65536]byte
+	for {
+		n, e := io.ReadFull(pipe, buf[:])
+		if n%4 != 0 {
+			cancel()
+			cmd.Wait()
+			return nil, io.ErrUnexpectedEOF
+		}
+		if int64(len(samples)+n/4) > capacity && capacity < expected {
+			samples = slices.Grow(samples, int(expected)-len(samples))
+			capacity = expected
+		}
+		for i := 0; i < n; i += 4 {
+			samples = append(samples, math.Float32frombits(binary.LittleEndian.Uint32(buf[i:])))
+		}
+		if e != nil {
+			if e != io.EOF && e != io.ErrUnexpectedEOF {
+				cancel()
+				cmd.Wait()
+				return nil, e
+			}
+			break
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, err
 	}
 	return samples, nil
 }
 
 // ExtractEmbeddedSubtitle demuxes an embedded subtitle stream (ASS/SRT/SUP) from MKV/MP4 into bytes.
 func ExtractEmbeddedSubtitle(mediaPath string, subStreamIndex int, format string) ([]byte, error) {
+	if err := requireMediaTool("ffmpeg"); err != nil {
+		return nil, err
+	}
 	safePath, err := safeLocalMediaInput(mediaPath)
 	if err != nil {
 		return nil, err
@@ -889,7 +1135,7 @@ func ExtractEmbeddedSubtitle(mediaPath string, subStreamIndex int, format string
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := mediaCommand(ctx, "ffmpeg",
-		"-v", "error",
+		"-nostdin", "-v", "error", "-vn", "-an", "-dn",
 		"-protocol_whitelist", "file",
 		"-i", safePath,
 		"-map", fmt.Sprintf("0:s:%d", max(0, subStreamIndex)),
@@ -910,13 +1156,11 @@ func clampByte(v float64) byte {
 }
 
 func mediaCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
-	if exe, err := os.Executable(); err == nil {
-		path := filepath.Join(filepath.Dir(exe), "libs", name+".exe")
-		if st, e := os.Stat(path); e == nil && !st.IsDir() {
-			name = path
-		}
+	path := mediaToolPath(name)
+	cmd := exec.CommandContext(ctx, path, args...)
+	if path == "" {
+		cmd.Err = &ToolNotFoundError{Name: name}
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
 	hideProcess(cmd)
 	return cmd
 }

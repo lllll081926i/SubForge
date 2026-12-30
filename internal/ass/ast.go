@@ -5,9 +5,9 @@ package ass
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -134,11 +134,9 @@ type Document struct {
 	Events       []*Event
 	Extradata    map[int]string
 	Fonts        []EmbeddedFont
-	// OriginalBytes 保留最近一次导入的原始字节。文档未发生修改时直接写回，
-	// 因此不会因为打开并保存而改变 BOM、换行、注释和未知区段。
-	OriginalBytes       []byte
-	OriginalVersion     uint64
-	OriginalFingerprint string
+	// 导入快照只读，撤销记录共享原始字节和比较基准。
+	original *Document
+	source   []byte
 
 	idIndex map[uint64]int // Lazy O(1) index for FindEventByID
 }
@@ -172,29 +170,38 @@ func NewDocument(playResX, playResY int) *Document {
 
 func (d *Document) Clone() *Document {
 	cp := &Document{
-		Version:             d.Version,
-		SectionOrder:        append([]string(nil), d.SectionOrder...),
-		RawSections:         make(map[string][]string, len(d.RawSections)),
-		ScriptInfo:          append([]KVLine(nil), d.ScriptInfo...),
-		Styles:              append([]Style(nil), d.Styles...),
-		Events:              make([]*Event, len(d.Events)),
-		Extradata:           make(map[int]string, len(d.Extradata)),
-		Fonts:               d.Fonts, // CoW share immutable embedded font blobs across undo snapshots!
-		OriginalBytes:       append([]byte(nil), d.OriginalBytes...),
-		OriginalVersion:     d.OriginalVersion,
-		OriginalFingerprint: d.OriginalFingerprint,
+		Version:      d.Version,
+		SectionOrder: append([]string(nil), d.SectionOrder...),
+		RawSections:  make(map[string][]string, len(d.RawSections)),
+		ScriptInfo:   append([]KVLine(nil), d.ScriptInfo...),
+		Styles:       append([]Style(nil), d.Styles...),
+		Events:       make([]*Event, len(d.Events)),
+		Extradata:    make(map[int]string, len(d.Extradata)),
+		Fonts:        slices.Clone(d.Fonts),
+		original:     d.original,
+		source:       d.source,
+	}
+	for i := range cp.Fonts {
+		cp.Fonts[i].Lines = slices.Clone(d.Fonts[i].Lines)
 	}
 	for k, v := range d.RawSections {
 		cp.RawSections[k] = append([]string(nil), v...)
 	}
+	events := make([]Event, len(d.Events))
 	for i, ev := range d.Events {
-		cp.Events[i] = ev.Clone()
+		events[i] = *ev
+		events[i].ExtradataIDs = slices.Clone(ev.ExtradataIDs)
+		events[i].LowConfWords = slices.Clone(ev.LowConfWords)
+		cp.Events[i] = &events[i]
 	}
 	for k, v := range d.Extradata {
 		cp.Extradata[k] = v
 	}
 	return cp
 }
+
+// TouchEvent 仅用于修改行内容或时间。行号与 ID 不变，保留查找索引。
+func (d *Document) TouchEvent() { d.Version++ }
 
 // BumpVersion increments the monotonic document revision and invalidates the lazy ID index.
 func (d *Document) BumpVersion() {
@@ -332,18 +339,21 @@ func ParseTimestamp(s string) (int64, error) {
 
 // FormatTimestamp formats milliseconds into canonical ASS "H:MM:SS.cs".
 func FormatTimestamp(ms int64) string {
-	if ms < 0 {
-		ms = 0
-	}
-	// Round to nearest centisecond (10ms)
-	csTotal := (ms + 5) / 10
-	cs := csTotal % 100
-	sTotal := csTotal / 100
-	sec := sTotal % 60
-	mTotal := sTotal / 60
-	min := mTotal % 60
-	hr := mTotal / 60
-	return fmt.Sprintf("%d:%02d:%02d.%02d", hr, min, sec, cs)
+	var buf [32]byte
+	return string(appendTimestamp(buf[:0], ms))
+}
+
+func appendPair(dst []byte, n int64) []byte {
+	return append(dst, '0'+byte(n/10), '0'+byte(n%10))
+}
+
+func appendTimestamp(dst []byte, ms int64) []byte {
+	ms = max(0, ms)
+	cs := ms/10 + (ms%10+5)/10
+	dst = strconv.AppendInt(dst, cs/360000, 10)
+	dst = appendPair(append(dst, ':'), cs/6000%60)
+	dst = appendPair(append(dst, ':'), cs/100%60)
+	return appendPair(append(dst, '.'), cs%100)
 }
 
 // Parse reads an ASS/SSA file losslessly from r (auto-handling UTF-8 BOM and UTF-16 LE/BE).
@@ -355,9 +365,9 @@ func Parse(r io.Reader) (*Document, error) {
 	text := DecodeSubtitleBytes(rawBytes)
 
 	doc := &Document{
-		RawSections:   make(map[string][]string),
-		Extradata:     make(map[int]string),
-		OriginalBytes: append([]byte(nil), rawBytes...),
+		RawSections: make(map[string][]string),
+		Extradata:   make(map[int]string),
+		source:      rawBytes,
 	}
 
 	scanner := bufio.NewScanner(strings.NewReader(text))
@@ -471,8 +481,7 @@ func Parse(r io.Reader) (*Document, error) {
 	if len(doc.Styles) == 0 {
 		doc.Styles = []Style{DefaultStyle()}
 	}
-	doc.OriginalVersion = doc.Version
-	doc.OriginalFingerprint = doc.fingerprint()
+	doc.original = doc.Clone()
 	return doc, nil
 }
 
@@ -624,10 +633,14 @@ func parseEvent(payload string, format []string, isComment bool) (*Event, error)
 
 // Write serializes the Document back into valid ASS v4+ text.
 func (d *Document) Write(w io.Writer) error {
-	if len(d.OriginalBytes) > 0 && d.Version == d.OriginalVersion && d.fingerprint() == d.OriginalFingerprint {
-		_, err := w.Write(d.OriginalBytes)
+	if d.unchanged() {
+		_, err := w.Write(d.source)
 		return err
 	}
+	return d.writeASS(w)
+}
+
+func (d *Document) writeASS(w io.Writer) error {
 	bw := bufio.NewWriter(w)
 	sections := d.SectionOrder
 	if len(sections) == 0 {
@@ -669,18 +682,28 @@ func (d *Document) Write(w io.Writer) error {
 		case "Events":
 			fmt.Fprintln(bw, "[Events]")
 			fmt.Fprintln(bw, "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
+			line := make([]byte, 0, 256)
 			for _, ev := range d.Events {
-				kind := "Dialogue"
+				line = line[:0]
 				if ev.IsComment {
-					kind = "Comment"
+					line = append(line, "Comment: "...)
+				} else {
+					line = append(line, "Dialogue: "...)
 				}
-				fmt.Fprintf(bw, "%s: %d,%s,%s,%s,%s,%d,%d,%d,%s,%s\n",
-					kind, ev.Layer,
-					FormatTimestamp(ev.StartMS), FormatTimestamp(ev.EndMS),
-					sanitizeASSField(ev.Style), sanitizeASSField(ev.Actor),
-					ev.MarginL, ev.MarginR, ev.MarginV,
-					sanitizeASSField(ev.Effect), sanitizeASSText(ev.RawText),
-				)
+				line = strconv.AppendInt(line, int64(ev.Layer), 10)
+				line = appendTimestamp(append(line, ','), ev.StartMS)
+				line = appendTimestamp(append(line, ','), ev.EndMS)
+				line = append(append(line, ','), sanitizeASSField(ev.Style)...)
+				line = append(append(line, ','), sanitizeASSField(ev.Actor)...)
+				for _, margin := range [...]int{ev.MarginL, ev.MarginR, ev.MarginV} {
+					line = strconv.AppendInt(append(line, ','), int64(margin), 10)
+				}
+				line = append(append(line, ','), sanitizeASSField(ev.Effect)...)
+				line = append(append(line, ','), sanitizeASSText(ev.RawText)...)
+				line = append(line, '\n')
+				if _, err := bw.Write(line); err != nil {
+					return
+				}
 			}
 			fmt.Fprintln(bw)
 
@@ -733,23 +756,38 @@ func (d *Document) Write(w io.Writer) error {
 	return bw.Flush()
 }
 
-func (d *Document) fingerprint() string {
-	var b strings.Builder
-	for _, kv := range d.ScriptInfo {
-		fmt.Fprintf(&b, "I:%t:%s=%s\n", kv.IsComment, kv.Key, kv.Value)
+// 直接修改字段的调用者可能没有更新版本号，仍须比较所有写入 ASS 的字段。
+func (d *Document) unchanged() bool {
+	o := d.original
+	if o == nil || d.Version != o.Version || len(d.source) == 0 {
+		return false
 	}
-	for _, st := range d.Styles {
-		fmt.Fprintf(&b, "S:%s|%s|%g|%s|%s|%s|%s|%d|%d|%d|%d|%g|%g|%g|%g|%d|%g|%g|%d|%d|%d|%d|%d\n", st.Name, st.Fontname, st.Fontsize, st.PrimaryColour, st.SecondaryColour, st.OutlineColour, st.BackColour, st.Bold, st.Italic, st.Underline, st.StrikeOut, st.ScaleX, st.ScaleY, st.Spacing, st.Angle, st.BorderStyle, st.Outline, st.Shadow, st.Alignment, st.MarginL, st.MarginR, st.MarginV, st.Encoding)
-	}
-	for _, ev := range d.Events {
-		fmt.Fprintf(&b, "E:%t|%d|%d|%d|%s|%s|%d|%d|%d|%s|%s\n", ev.IsComment, ev.Layer, ev.StartMS, ev.EndMS, ev.Style, ev.Actor, ev.MarginL, ev.MarginR, ev.MarginV, ev.Effect, ev.RawText)
-	}
-	return b.String()
+	return slices.Equal(d.SectionOrder, o.SectionOrder) && slices.Equal(d.ScriptInfo, o.ScriptInfo) &&
+		slices.Equal(d.Styles, o.Styles) && maps.Equal(d.Extradata, o.Extradata) &&
+		maps.EqualFunc(d.RawSections, o.RawSections, slices.Equal[[]string]) &&
+		slices.EqualFunc(d.Fonts, o.Fonts, func(a, b EmbeddedFont) bool {
+			return a.FileName == b.FileName && slices.Equal(a.Lines, b.Lines)
+		}) && slices.EqualFunc(d.Events, o.Events, func(a, b *Event) bool {
+		return a.IsComment == b.IsComment && a.Layer == b.Layer && a.StartMS == b.StartMS && a.EndMS == b.EndMS &&
+			a.Style == b.Style && a.Actor == b.Actor && a.MarginL == b.MarginL && a.MarginR == b.MarginR &&
+			a.MarginV == b.MarginV && a.Effect == b.Effect && a.RawText == b.RawText
+	})
 }
 
 func (d *Document) String() string {
-	var buf bytes.Buffer
+	var buf strings.Builder
 	_ = d.Write(&buf)
+	return buf.String()
+}
+
+// RenderText 始终为渲染器生成 UTF-8，原文件的编码只在无损保存时保留。
+func (d *Document) RenderText() string {
+	var buf strings.Builder
+	if d.unchanged() {
+		return DecodeSubtitleBytes(d.source)
+	}
+	buf.Grow(len(d.source))
+	_ = d.writeASS(&buf)
 	return buf.String()
 }
 

@@ -361,14 +361,7 @@ func (d *Document) WriteSRTWithOptions(w io.Writer, opts SRTExportOptions) error
 		_, _ = bw.WriteString("\uFEFF")
 	}
 	cues := d.collectExportCues(opts, false)
-	for i, c := range cues {
-		fmt.Fprintf(bw, "%d\n%s --> %s\n%s\n\n",
-			i+1,
-			formatSRTTime(c.startMS),
-			formatSRTTime(c.endMS),
-			c.text,
-		)
-	}
+	writeCues(bw, cues, false)
 	return bw.Flush()
 }
 
@@ -380,13 +373,7 @@ func (d *Document) WriteVTT(w io.Writer, opts SRTExportOptions) error {
 	}
 	_, _ = bw.WriteString("WEBVTT\n\n")
 	cues := d.collectExportCues(opts, true)
-	for _, c := range cues {
-		fmt.Fprintf(bw, "%s --> %s\n%s\n\n",
-			formatVTTTime(c.startMS),
-			formatVTTTime(c.endMS),
-			c.text,
-		)
-	}
+	writeCues(bw, cues, true)
 	return bw.Flush()
 }
 
@@ -574,21 +561,37 @@ func parseFracMS(frac string) int64 {
 	}
 }
 
-func formatSRTTime(ms int64) string {
-	if ms < 0 {
-		ms = 0
+func writeCues(bw *bufio.Writer, cues []exportCue, vtt bool) {
+	sep := byte(',')
+	if vtt {
+		sep = '.'
 	}
-	rem := ms % 1000
-	sTotal := ms / 1000
-	sec := sTotal % 60
-	mTotal := sTotal / 60
-	min := mTotal % 60
-	hr := mTotal / 60
-	return fmt.Sprintf("%02d:%02d:%02d,%03d", hr, min, sec, rem)
+	line := make([]byte, 0, 192)
+	for i, c := range cues {
+		line = line[:0]
+		if !vtt {
+			line = append(strconv.AppendInt(line, int64(i+1), 10), '\n')
+		}
+		line = appendCueTime(line, c.startMS, sep)
+		line = appendCueTime(append(line, " --> "...), c.endMS, sep)
+		line = append(append(line, '\n'), c.text...)
+		line = append(line, '\n', '\n')
+		if _, err := bw.Write(line); err != nil {
+			return
+		}
+	}
 }
 
-func formatVTTTime(ms int64) string {
-	return strings.Replace(formatSRTTime(ms), ",", ".", 1)
+func appendCueTime(dst []byte, ms int64, sep byte) []byte {
+	ms = max(0, ms)
+	hours := ms / 3600000
+	if hours < 10 {
+		dst = append(dst, '0')
+	}
+	dst = strconv.AppendInt(dst, hours, 10)
+	dst = appendPair(append(dst, ':'), ms/60000%60)
+	dst = appendPair(append(dst, ':'), ms/1000%60)
+	return appendPair(append(dst, sep, '0'+byte(ms/100%10)), ms%100)
 }
 
 func formatLRCTime(ms int64) string {

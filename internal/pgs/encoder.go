@@ -150,6 +150,7 @@ func parseSimpleFadMS(raw string) (inMS, outMS int64, ok bool) {
 // cachedEpochPayload stores quantized crops + palette + RLE objects for a RenderedFrame so
 // AutoFix passes never re-run SplitIntoBDWindows, Quantize, or EncodeRLE on surviving frames!
 type cachedEpochPayload struct {
+	alphaSum    uint64
 	empty       bool
 	crops       []CropRegion
 	rects       []Rect
@@ -172,6 +173,15 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 		return nil, nil, fmt.Errorf("没有可编码的字幕")
 	}
 
+	render := renderer.RenderCanvasRGBA
+	if reusable, ok := renderer.(interface {
+		RenderCanvasInto(*ass.Document, int64, int, int, []byte) ([]byte, error)
+	}); ok {
+		scratch := make([]byte, opt.CanvasWidth*opt.CanvasHeight*4)
+		render = func(doc *ass.Document, ms int64, w, h int) ([]byte, error) {
+			return reusable.RenderCanvasInto(doc, ms, w, h, scratch)
+		}
+	}
 	var rendered []RenderedFrame
 	epochCache := make(map[int64]*cachedEpochPayload)
 	visible := map[uint64]bool{}
@@ -189,7 +199,7 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 		if i+1 < len(sampleFrames) {
 			endF = sampleFrames[i+1]
 		}
-		rgba, err := renderer.RenderCanvasRGBA(doc, ms, opt.CanvasWidth, opt.CanvasHeight)
+		rgba, err := render(doc, ms, opt.CanvasWidth, opt.CanvasHeight)
 		if err != nil {
 			return nil, nil, fmt.Errorf("render frame %d (%dms): %w", f, ms, err)
 		}
@@ -205,9 +215,7 @@ func EncodeDocument(doc *ass.Document, renderer FrameRenderer, quant Quantizer, 
 		if payload.empty {
 			continue
 		}
-		if fadeOnly {
-			rf.alphaSum = totalAlphaSum(rgba)
-		}
+		rf.alphaSum = payload.alphaSum
 		for _, id := range activeIDs {
 			visible[id] = true
 		}
@@ -361,11 +369,16 @@ func encodeFramePayload(rf RenderedFrame, quant Quantizer, opt EncodeOptions) (*
 	}
 
 	// Keep lightweight CropRegion descriptors without retaining raw RGBA once encoded
+	var alphaSum uint64
 	lightCrops := make([]CropRegion, len(crops))
 	for i, c := range crops {
+		if rf.FadeOnly {
+			alphaSum += totalAlphaSum(c.RGBA)
+		}
 		lightCrops[i] = CropRegion{Rect: c.Rect}
 	}
 	return &cachedEpochPayload{
+		alphaSum:    alphaSum,
 		crops:       lightCrops,
 		rects:       rects,
 		totalPixels: totalPixels,

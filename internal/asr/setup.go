@@ -4,10 +4,11 @@ package asr
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/subforge/subforge/internal/media"
 )
 
 // ComponentStatus describes an optional native DLL, CLI tool, or local AI model weight bundle.
@@ -72,19 +73,9 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 		}
 		return ""
 	}
-	findExec := func(names ...string) string {
-		for _, n := range names {
-			if p, err := exec.LookPath(n); err == nil {
-				return p
-			}
-		}
-		return ""
-	}
-
-	ffPath := findExec("ffmpeg", "ffmpeg.exe")
-	if ffPath == "" {
-		ffPath = findFirst(filepath.Join(baseDir, "ffmpeg.exe"), filepath.Join(baseDir, "libs", "ffmpeg.exe"))
-	}
+	base, _ := filepath.Abs(baseDir)
+	ffPath := media.MediaToolPath(base, "ffmpeg")
+	ffprobePath := media.MediaToolPath(base, "ffprobe")
 	modPath := findFirst(
 		filepath.Join(baseDir, "csri", "VSFilterMod.dll"),
 		filepath.Join(baseDir, "csri", "vsfiltermod.dll"),
@@ -112,12 +103,12 @@ func InspectAndInitRuntimeDirs(baseDir string, createDirs bool) SetupReport {
 		{
 			Name:        "FFmpeg / FFprobe (硬件视频解码 + 音频抽轨)",
 			Category:    "media",
-			Installed:   ffPath != "",
+			Installed:   ffPath != "" && ffprobePath != "",
 			FoundPath:   ffPath,
-			TargetPath:  filepath.Join(baseDir, "ffmpeg.exe (或加入 PATH)"),
-			Fallback:    "内置 Demo 合成片源（打开本地 MKV/MP4 需要 ffmpeg）",
+			TargetPath:  filepath.Join(baseDir, "libs", "ffmpeg.exe 和 ffprobe.exe"),
+			Fallback:    "仍可编辑和导出字幕。打开视频需要 FFmpeg 和 FFprobe",
 			DownloadURL: "https://www.gyan.dev/ffmpeg/builds/",
-			Hint:        "下载 ffmpeg-release-essentials.zip 并将 ffmpeg.exe / ffprobe.exe 放入程序目录或系统 PATH",
+			Hint:        "请重新解压绿色包里的 libs 文件夹，保留 ffmpeg.exe 和 ffprobe.exe",
 		},
 		{
 			Name:        "VSFilterMod CSRI DLL (外置高阶 Mod 渲染桥接)",

@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"net"
@@ -28,7 +29,7 @@ import (
 	"github.com/subforge/subforge/internal/pgs"
 )
 
-// EventRow is an immutable snapshot row displayed in MyGo's virtualized ui.Table.
+// EventRow 由界面线程维护，保存字幕表格当前显示的内容。
 type EventRow struct {
 	Index         int
 	ID            uint64
@@ -67,7 +68,10 @@ type Store struct {
 	ConfirmChange      func() bool
 	closing            chan struct{}
 	asrCancel          context.CancelFunc
-	mediaEpoch         uint64
+	previewCancel      context.CancelFunc
+	mediaCancel        context.CancelFunc
+	frameRequest       *media.VideoDecoder
+	LoadingAudio       bool
 
 	Doc       *ass.Document
 	History   *ass.History
@@ -658,6 +662,12 @@ func (s *Store) Close() {
 	default:
 		close(s.closing)
 	}
+	if s.previewCancel != nil {
+		s.previewCancel()
+	}
+	if s.mediaCancel != nil {
+		s.mediaCancel()
+	}
 	if s.asrCancel != nil {
 		s.asrCancel()
 	}
@@ -820,6 +830,37 @@ func (s *Store) SelectEvent(id uint64) {
 	s.RefreshVideoFrame()
 }
 
+// 拖动期间只保留一个解码任务。任务结束后重新读取播放头，略过中间位置。
+func (s *Store) requestVideoFrame(video *media.VideoDecoder, fi int64) {
+	if s.frameRequest == video {
+		return
+	}
+	s.frameRequest = video
+	go func() {
+		_, err := video.DecodeFrame(fi)
+		s.DispatchUI(func() {
+			if s.frameRequest != video {
+				return
+			}
+			s.frameRequest = nil
+			if s.Video != video || s.IsPlaying.Peek() {
+				return
+			}
+			if err != nil && !errors.Is(err, context.Canceled) && video.Meta().FrameIndexAt(s.CurrentMS.Peek()) == fi {
+				s.Notify("视频解码失败 · " + err.Error())
+				return
+			}
+			s.RefreshVideoFrame()
+		})
+	}()
+}
+
+func (s *Store) hasUI() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uiCtx != nil
+}
+
 func (s *Store) RefreshVideoFrame() {
 	if s.Video == nil || s.VideoBitmap == nil {
 		return
@@ -827,7 +868,15 @@ func (s *Store) RefreshVideoFrame() {
 	ms := s.CurrentMS.Peek()
 	fi := s.Video.Meta().FrameIndexAt(ms)
 	if fi != s.lastVideoFrame || s.lastYUV == nil {
-		yuv, err := s.Video.DecodeFrame(fi)
+		yuv := s.Video.CachedFrame(fi)
+		var err error
+		if yuv == nil {
+			if s.Video.IsFile() && s.hasUI() {
+				s.requestVideoFrame(s.Video, fi)
+				return
+			}
+			yuv, err = s.Video.DecodeFrame(fi)
+		}
 		if err != nil || yuv == nil {
 			s.lastYUV = nil
 			s.VideoBitmap.Update(image.NewRGBA(image.Rect(0, 0, 640, 360)))
@@ -920,7 +969,7 @@ func (s *Store) PreviewActiveEventBoundary(ms int64, isEnd bool) {
 		}
 	}
 	if changed {
-		s.Doc.BumpVersion()
+		s.Doc.TouchEvent()
 		s.publishPlaybackDoc()
 		s.DocVersion.Update(func(v int) int { return v + 1 })
 	}

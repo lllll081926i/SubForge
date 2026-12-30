@@ -208,9 +208,12 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 			if len(baseVariant.Events) == 0 {
 				return rep, fmt.Errorf("样式 %s 没有可导出的字幕", styleKey)
 			}
+			var cueDoc *ass.Document
+			if opts.ExportSRT || opts.ExportVTT {
+				cueDoc = ass.PrepareSRT16x9Document(baseVariant)
+			}
 			// 1. Canonical 16:9 SRT (emitted once per style/script, NEVER duplicated across 720p/1080p/4K!)
 			if opts.ExportSRT {
-				srtDoc := ass.PrepareSRT16x9Document(baseVariant)
 				fname := fmt.Sprintf("%s_%s_16x9_%s.srt", opts.BaseName, styleTag, sc)
 				full := filepath.Join(opts.OutDir, fname)
 				srtOpts := ass.SRTExportOptions{
@@ -228,7 +231,7 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 				srtOpts.WarnLongCue = func(n int) {
 					rep.Notes = append(rep.Notes, fmt.Sprintf("%s 有 %d 条字幕超过两行，请复核", fname, n))
 				}
-				werr := srtDoc.WriteSRTWithOptions(f, srtOpts)
+				werr := cueDoc.WriteSRTWithOptions(f, srtOpts)
 				_ = f.Close()
 				if werr != nil {
 					return rep, werr
@@ -254,7 +257,6 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 
 			// 2. Canonical 16:9 WebVTT
 			if opts.ExportVTT {
-				vttDoc := ass.PrepareSRT16x9Document(baseVariant)
 				fname := fmt.Sprintf("%s_%s_16x9_%s.vtt", opts.BaseName, styleTag, sc)
 				full := filepath.Join(opts.OutDir, fname)
 				vttOpts := ass.SRTExportOptions{
@@ -267,7 +269,7 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 				if err != nil {
 					return rep, err
 				}
-				werr := vttDoc.WriteVTT(f, vttOpts)
+				werr := cueDoc.WriteVTT(f, vttOpts)
 				_ = f.Close()
 				if werr != nil {
 					return rep, werr
@@ -306,7 +308,15 @@ func RunBatchExport(srcDoc *ass.Document, newRenderer RendererFactory, opts Batc
 						if opts.ExportASS {
 							fname := fmt.Sprintf("%s_%s_%s_%s_%s.ass", opts.BaseName, styleTag, rng.label, res.Label, sc)
 							full := filepath.Join(opts.OutDir, fname)
-							if err := os.WriteFile(full, []byte(resDoc.String()), 0o644); err != nil {
+							f, err := os.OpenFile(full, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+							if err != nil {
+								return rep, err
+							}
+							err = resDoc.Write(f)
+							if closeErr := f.Close(); err == nil {
+								err = closeErr
+							}
+							if err != nil {
 								return rep, err
 							}
 							var sz int64

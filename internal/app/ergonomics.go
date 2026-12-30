@@ -82,7 +82,7 @@ func (s *Store) PreviewActiveTextLive(newText string) {
 		s.editOrigText = ev.RawText
 	}
 	ev.RawText = newText
-	s.Doc.BumpVersion()
+	s.Doc.TouchEvent()
 	s.publishPlaybackDoc()
 	s.SUPReport.Set(nil)
 	s.SUPDisplaySets = nil
@@ -91,15 +91,13 @@ func (s *Store) PreviewActiveTextLive(newText string) {
 	s.ActiveLineCPS.Set(cps)
 	s.IsDirty.Set(true)
 
-	// Lightweight in-place row mirror so the subtitle list stays live while typing
+	// Rows 按信号版本刷新，只更新当前行。
 	rows := s.Rows.Peek()
 	for i := range rows {
 		if rows[i].ID == id && !rows[i].FoldCollapsed {
-			cp := make([]EventRow, len(rows))
-			copy(cp, rows)
-			cp[i].RawText = newText
-			cp[i].CPS = cps
-			s.Rows.Set(cp)
+			rows[i].RawText = newText
+			rows[i].CPS = cps
+			s.Rows.Set(rows)
 			break
 		}
 	}
@@ -313,16 +311,15 @@ func (s *Store) PreviewEventRange(id uint64, newStartMS, newEndMS int64) {
 	if id == s.SelectedID.Peek() {
 		s.SyncActiveEventMetaSignals(ev)
 	}
-	// Mirror into Rows so NLE clips redraw immediately
+	s.Doc.TouchEvent()
+	s.publishPlaybackDoc()
 	rows := s.Rows.Peek()
 	for i := range rows {
 		if rows[i].ID == id {
-			cp := make([]EventRow, len(rows))
-			copy(cp, rows)
-			cp[i].StartMS = newStartMS
-			cp[i].EndMS = newEndMS
-			cp[i].CPS = fx.ComputeLineCPS(ev)
-			s.Rows.Set(cp)
+			rows[i].StartMS = newStartMS
+			rows[i].EndMS = newEndMS
+			rows[i].CPS = fx.ComputeLineCPS(ev)
+			s.Rows.Set(rows)
 			break
 		}
 	}

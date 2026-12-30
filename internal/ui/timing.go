@@ -434,6 +434,9 @@ func videoPreviewCard(store *app.Store) {
 			switch ev.Kind {
 			case mui.PointerPress:
 				if ev.Button == 0 {
+					if store.IsPlaying.Peek() {
+						store.StopPlayback()
+					}
 					scrubDragging = true
 					scrubToX(ev.X)
 				}
@@ -549,7 +552,11 @@ func audioAndEditorCard(store *app.Store) {
 			lastWaveWidth = max(float32(1), r.W)
 			audio := store.Audio
 			if audio == nil || audio.DurationMS() <= 0 {
-				p.Text(p.ShapeText("当前视频没有可用音轨", s.Of(s.FontSize(13)), 240), r.X+18, r.Y+r.H/2-8, ColTextMuted)
+				msg := "当前视频没有可用音轨"
+				if store.LoadingAudio {
+					msg = "正在生成音频波形…"
+				}
+				p.Text(p.ShapeText(msg, s.Of(s.FontSize(13)), 240), r.X+18, r.Y+r.H/2-8, ColTextMuted)
 				return
 			}
 			viewMode := store.AudioViewMode.Peek()
@@ -669,6 +676,9 @@ func audioAndEditorCard(store *app.Store) {
 			switch ev.Kind {
 			case mui.PointerPress:
 				if _, cur := store.Doc.FindEventByID(store.SelectedID.Peek()); cur != nil {
+					if store.IsPlaying.Peek() {
+						store.StopPlayback()
+					}
 					ms := computeWaveMS(ev.X)
 					// In Karaoke K-Timing mode, left-click inside active line adjusts nearest \k/\kf divider!
 					if store.KaraokeMode.Peek() && ev.Button == 0 && (ev.Mods&mui.Shift == 0) && ms > cur.StartMS+20 && ms < cur.EndMS-20 {
@@ -1289,6 +1299,9 @@ func multiTrackTimelineCanvas(store *app.Store) {
 		case mui.PointerPress:
 			if ev.Button != 0 {
 				return
+			}
+			if store.IsPlaying.Peek() {
+				store.StopPlayback()
 			}
 			clickMS := xToMS(ev.X)
 			if ev.Y <= rulerH || ev.X < gutterW {

@@ -41,7 +41,7 @@ func timingTools(store *app.Store, wide *mui.Memo[bool]) {
 		m.Item("缩小画面").Icon(menuIcons["minus"]).Shortcut(mui.Cmd, mui.KeyMinus).OnClick(func() { store.ZoomVideo(0.8) })
 		m.Item("还原画面").Shortcut(mui.Cmd, mui.Key0).OnClick(store.ResetVideoView)
 	}).Style(barButton, s.PaddingX(5)).Tooltip(func() string {
-		return fmt.Sprintf("画面缩放 %.0f%% · 滚轮缩放，Alt 拖动平移", store.VideoZoom.Get()*100)
+		return store.VideoInfoSummary.Get() + "\n" + fmt.Sprintf("画面缩放 %.0f%% · 滚轮缩放，Alt 拖动平移", store.VideoZoom.Get()*100)
 	})
 	cycleButton("片源亮度", []modeOption[int]{{0, "scan-line", "SDR"}, {1, "sun-medium", "HDR10"}, {2, "chart-spline", "HLG"}}, store.SourceRangeMode.Get, store.SetSourceRangeMode, false)
 	menuButton("音频", func(m *mui.Menu) {

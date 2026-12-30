@@ -91,26 +91,6 @@ func (s *Store) StartPlayback() {
 	startMS := s.CurrentMS.Peek()
 	meta := s.Video.Meta()
 	startFrame := meta.FrameIndexAt(startMS)
-	fps := meta.FPS()
-	if fps <= 0 {
-		fps = 23.976
-	}
-	frameDur := time.Duration(float64(time.Second) / fps)
-
-	// Start synced PCM audio from startMS (guarded by s.mu)
-	if s.Audio != nil && startMS < s.Audio.DurationMS() {
-		dec := media.NewSegmentPCMDecoder(s.Audio, startMS, s.Audio.DurationMS())
-		pl := audio.NewPlayer(dec)
-		s.mu.Lock()
-		if s.activeAudioPlayer != nil {
-			s.activeAudioPlayer.Close()
-		}
-		s.activeAudioPlayer = pl
-		s.mu.Unlock()
-		pl.Play()
-	}
-
-	playOrigin := time.Now()
 	go func(sessionGen uint64) {
 		defer func() {
 			s.mu.Lock()
@@ -132,82 +112,107 @@ func (s *Store) StartPlayback() {
 				})
 			}
 		}()
-		stream, err := video.OpenStream(startFrame)
+		stream, err := video.OpenStreamContext(ctx, startFrame)
 		if err != nil {
-			msg := "实时播放启动失败: " + err.Error()
-			s.DispatchUI(func() { s.Notify(msg) })
+			s.DispatchUI(func() {
+				if ctx.Err() == nil {
+					s.Notify("无法开始播放 · " + err.Error())
+				}
+			})
 			return
 		}
 		defer stream.Close()
 
-		ticker := time.NewTicker(frameDur)
-		defer ticker.Stop()
-
-		frameMS := int64(float64(1000.0) / fps)
-		if frameMS < 16 {
-			frameMS = 16
-		}
-
-		for {
-			select {
-			case <-ctx.Done():
+		// 首帧就绪后启动音频。用绝对时间调度，避免变帧率视频随播放时间漂移。
+		origin := make(chan time.Time, 1)
+		s.DispatchUI(func() {
+			if ctx.Err() != nil {
 				return
-			case <-ticker.C:
-				fr, ferr := stream.NextFrame()
-				if ferr != nil || fr == nil {
+			}
+			s.VideoInfoSummary.Set(s.formatEffectiveVideoSummary())
+			s.playAudioFrom(startMS)
+			origin <- time.Now()
+		})
+		var playOrigin time.Time
+		select {
+		case <-ctx.Done():
+			return
+		case playOrigin = <-origin:
+		}
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		for ctx.Err() == nil {
+			fr, err := stream.NextFrame()
+			if err != nil || fr == nil {
+				return
+			}
+			nowMS := startMS + time.Since(playOrigin).Milliseconds()
+			m := video.Meta()
+			if fr.FrameIndex+1 < m.FrameCount && m.TimeAtFrame(fr.FrameIndex+1) <= nowMS {
+				continue
+			}
+			if delay := time.Until(playOrigin.Add(time.Duration(fr.PTSMS-startMS) * time.Millisecond)); delay > 0 {
+				timer.Reset(delay)
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+				}
+			}
+			var rgba []byte
+			if s.Renderer != nil && s.SubBitmap != nil {
+				s.mu.Lock()
+				snap := s.playbackDoc
+				current := s.playGen == sessionGen
+				s.mu.Unlock()
+				if !current {
 					return
 				}
-				// Wall-clock A/V sync: if video decoding lags behind audio clock by >2 frames,
-				// fast-forward up to 4 frames to keep subtitles and picture tightly locked to audio.
-				targetMS := startMS + time.Since(playOrigin).Milliseconds()
-				for skips := 0; skips < 4 && fr.PTSMS+frameMS*2 < targetMS; skips++ {
-					nextFr, nerr := stream.NextFrame()
-					if nerr != nil || nextFr == nil {
-						break
-					}
-					fr = nextFr
+				if buf, rerr := s.Renderer.RenderCanvasRGBA(snap, fr.PTSMS, fr.Width, fr.Height); rerr == nil {
+					rgba = buf
 				}
-				var rgba []byte
-				if s.Renderer != nil && s.SubBitmap != nil {
-					s.mu.Lock()
-					snap := s.playbackDoc
-					current := s.playGen == sessionGen
-					s.mu.Unlock()
-					if !current {
-						return
-					}
-					if buf, rerr := s.Renderer.RenderCanvasRGBA(snap, fr.PTSMS, fr.Width, fr.Height); rerr == nil {
-						rgba = buf
-					}
-				}
-				frame := fr
-				subPix := rgba
-				s.DispatchUI(func() {
-					if ctx.Err() != nil {
-						return
-					}
-					s.lastYUV = frame
-					s.lastVideoFrame = frame.FrameIndex
-					s.CurrentMS.Set(frame.PTSMS)
-					s.VideoBitmap.UpdateYUV(&ui.YUVImage{
-						Format:  ui.I420,
-						Width:   frame.Width,
-						Height:  frame.Height,
-						Planes:  [3][]byte{frame.Y, frame.U, frame.V},
-						Strides: [3]int{frame.StrideY, frame.StrideUV, frame.StrideUV},
-						Matrix:  ui.BT709,
-					})
-					if subPix != nil && s.SubBitmap != nil {
-						s.SubBitmap.Update(&image.RGBA{
-							Pix:    subPix,
-							Stride: frame.Width * 4,
-							Rect:   image.Rect(0, 0, frame.Width, frame.Height),
-						})
-					}
-				})
 			}
+			frame := fr
+			subPix := rgba
+			s.DispatchUI(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				s.lastYUV = frame
+				s.lastVideoFrame = frame.FrameIndex
+				s.CurrentMS.Set(frame.PTSMS)
+				s.VideoBitmap.UpdateYUV(&ui.YUVImage{
+					Format:  ui.I420,
+					Width:   frame.Width,
+					Height:  frame.Height,
+					Planes:  [3][]byte{frame.Y, frame.U, frame.V},
+					Strides: [3]int{frame.StrideY, frame.StrideUV, frame.StrideUV},
+					Matrix:  ui.BT709,
+				})
+				if subPix != nil && s.SubBitmap != nil {
+					s.SubBitmap.Update(&image.RGBA{
+						Pix:    subPix,
+						Stride: frame.Width * 4,
+						Rect:   image.Rect(0, 0, frame.Width, frame.Height),
+					})
+				}
+			})
 		}
 	}(gen)
+}
+
+func (s *Store) playAudioFrom(startMS int64) {
+	if s.Audio != nil && startMS < s.Audio.DurationMS() {
+		dec := media.NewSegmentPCMDecoder(s.Audio, startMS, s.Audio.DurationMS())
+		pl := audio.NewPlayer(dec)
+		s.mu.Lock()
+		if s.activeAudioPlayer != nil {
+			s.activeAudioPlayer.Close()
+		}
+		s.activeAudioPlayer = pl
+		s.mu.Unlock()
+		pl.Play()
+	}
 }
 
 func (s *Store) StopPlayback() {
@@ -455,6 +460,10 @@ func (s *Store) HandleDroppedPath(path string) error {
 	case ".sup", ".pgs":
 		return s.InspectExternalSUP(path)
 	case ".mkv", ".mp4", ".mov", ".m2ts", ".ts", ".webm", ".avi":
+		if s.hasUI() {
+			s.loadVideo(path)
+			return nil
+		}
 		return s.OpenVideoFile(path, media.HWAccelAuto)
 	default:
 		return fmt.Errorf("不支持的文件格式: %s", filepath.Ext(path))

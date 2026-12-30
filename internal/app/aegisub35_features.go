@@ -385,14 +385,15 @@ func (s *Store) SelectRelativeEvent(delta int) {
 
 // StepVideoFrames advances or rewinds the video playhead by exact frame count.
 func (s *Store) StepVideoFrames(deltaFrames int64) {
-	meta := s.Video.Meta()
-	fps := meta.FPS()
-	if fps <= 0 {
-		fps = 23.976
+	if s.IsPlaying.Peek() {
+		s.StopPlayback()
 	}
-	stepMS := int64(float64(deltaFrames) * 1000.0 / fps)
-	ms := max(int64(0), s.CurrentMS.Peek()+stepMS)
-	s.CurrentMS.Set(ms)
+	meta := s.Video.Meta()
+	target := max(int64(0), meta.FrameIndexAt(s.CurrentMS.Peek())+deltaFrames)
+	if meta.FrameCount > 0 {
+		target = min(target, meta.FrameCount-1)
+	}
+	s.CurrentMS.Set(meta.TimeAtFrame(target))
 	s.RefreshVideoFrame()
 }
 

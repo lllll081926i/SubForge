@@ -29,6 +29,10 @@ env = os.environ.copy()
 env.update(PATH=str(Path(os.environ["SystemRoot"]) / "System32"), SUBFORGE_NATIVE="1",
            SUBFORGE_ES_WAV=str(cache / "es1.wav"))
 env.pop("SUBFORGE_DATA_DIR", None)
+env.pop("SUBFORGE_FFMPEG_DIR", None)
+for tool in ("ffmpeg.exe", "ffprobe.exe"):
+    if not (app / "libs" / tool).is_file():
+        raise RuntimeError("绿色包缺少 " + tool)
 
 # 从其他工作目录启动，等待真实顶层窗口，再发出正常关闭请求。
 user = ctypes.WinDLL("user32")
@@ -119,8 +123,8 @@ if not (app / "SubForgeData").is_dir():
     raise RuntimeError("未进入绿色模式")
 print("桌面启动与退出通过", flush=True)
 
-for package, tests in (("media", "TestPortableRender|TestPortableVideo"),
-                       ("app", "TestPortableChangeVideo"),
+for package, tests in (("media", "TestPortableRender|TestPortableVideo|TestIndexedSeekMatchesStream|TestPortableSUPCanvasIsolation"),
+                       ("app", "TestPortableChangeVideo|TestProgressiveVideoDrop"),
                        ("lua", "TestRealLuaJIT|TestLuaJITLive|TestSelectedScriptAndGranularity"),
                        ("asr", "TestNativeQwen")):
     exe = app / (package + ".test.exe")

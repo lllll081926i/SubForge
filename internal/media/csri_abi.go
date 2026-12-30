@@ -122,7 +122,7 @@ func (c *CSRIRenderer) RenderCanvasRGBA(doc *ass.Document, ms int64, width, heig
 			c.fnClose(c.inst)
 			c.inst = 0
 		}
-		raw := []byte("\xef\xbb\xbf" + strings.TrimPrefix(doc.String(), "\xef\xbb\xbf"))
+		raw := []byte("\xef\xbb\xbf" + strings.TrimPrefix(doc.RenderText(), "\xef\xbb\xbf"))
 		if len(raw) == 0 {
 			return nil, false
 		}

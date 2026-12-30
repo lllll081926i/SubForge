@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package pgs
 
-import "encoding/binary"
+import (
+	"bytes"
+	"encoding/binary"
+)
+
+var transparentRow [3840 * 4]byte
 
 // Rect represents a screen region in video pixel coordinates.
 type Rect struct {
@@ -74,6 +79,9 @@ func SplitIntoBDWindows(rgba []byte, width, height int) []CropRegion {
 
 	for y := 0; y < height; y++ {
 		row := rgba[y*rowBytes : (y+1)*rowBytes]
+		if rowBytes <= len(transparentRow) && bytes.Equal(row, transparentRow[:rowBytes]) {
+			continue
+		}
 		rMin, rMax := width, -1
 		x := 0
 		// Fast 8-pixel (32-byte) transparent skip loop
