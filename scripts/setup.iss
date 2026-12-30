@@ -24,7 +24,7 @@ ArchitecturesInstallIn64BitMode=arm64
 #endif
 OutputDir=..\dist
 OutputBaseFilename={#OutputStem}-setup
-Compression=zip/fast
+Compression=zip/3
 SolidCompression=no
 CloseApplications=yes
 RestartApplications=no

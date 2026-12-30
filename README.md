@@ -13,7 +13,7 @@
 | Windows x64 · Intel / AMD | [下载安装版](https://github.com/lllll081926i/SubForge/releases/download/v0.1.0/SubForge-Studio-v0.1.0-windows-x64-setup.exe) | [下载便携版](https://github.com/lllll081926i/SubForge/releases/download/v0.1.0/SubForge-Studio-v0.1.0-windows-x64-portable.zip) |
 | Windows 11 ARM64 · 骁龙等 | [下载安装版](https://github.com/lllll081926i/SubForge/releases/download/v0.1.0/SubForge-Studio-v0.1.0-windows-arm64-setup.exe) | [下载便携版](https://github.com/lllll081926i/SubForge/releases/download/v0.1.0/SubForge-Studio-v0.1.0-windows-arm64-portable.zip) |
 
-在 Windows「设置 → 系统 → 系统信息」中查看系统类型。两种版本都包含 FFmpeg、FFprobe、libass、LuaJIT 和 Qwen3-ASR 离线模型。首次使用无需另装运行库。x64 版额外提供 VSFilterMod。ARM64 版支持内置渲染和 libass。
+在 Windows「设置 → 系统 → 系统信息」中查看系统类型。两种版本都包含 FFmpeg、FFprobe、libass、LuaJIT 和 Qwen3-ASR 离线模型。首次使用无需另装运行库。x64 版额外提供 VSFilterMod。ARM64 版支持内置渲染和 libass。Inno Setup 的 ARM64 安装向导通过 Windows 的 x86 兼容层运行，安装后的应用和运行库均为原生 ARM64。
 
 - **安装版**使用 Inno Setup，默认安装到当前用户的 %LOCALAPPDATA%\Programs\SubForge。设置和自动保存写入 %APPDATA%\SubForge。可从 Windows「已安装的应用」卸载，保留用户数据。
 - **便携版**完整解压到可写目录，运行 SubForge.exe。设置和自动保存写入同目录下的 SubForgeData。迁移时复制整个目录。
