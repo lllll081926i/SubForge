@@ -25,7 +25,7 @@ func asrConfigAndCatalogCard(store *app.Store) {
 			mui.Dynamic(func() {
 				if !store.HasAudio.Get() {
 					mui.Text("选择带有对白的视频，也可以直接拖入窗口。").Style(StyleMuted)
-					mui.Button("选择视频…").Style(StyleAccentBtn, s.Width(s.Fill)).OnClick(store.BrowseOpenVideo)
+					actionButton("file-video", "选择视频…").Style(StyleAccentBtn, s.Width(s.Fill)).OnClick(store.BrowseOpenVideo)
 					return
 				}
 				mui.Text(store.ASRStage).Style(StyleMuted)
@@ -166,20 +166,22 @@ func asrResultsAndMCPCard(store *app.Store, expanded *mui.Signal[bool]) {
 			s.Grow(1),
 			s.Shrink(1),
 			s.MinHeight(0),
-			s.Background(ColCanvas),
+			s.Background(ColCard),
 			s.Overflow(s.Scroll),
 		).Children(func() {
 			mui.Dynamic(func() {
 				segs := store.ASRSegments.Get()
 				if len(segs) == 0 {
-					mui.Column().Style(s.Width(s.Fill), s.Padding(36), s.Gap(12), s.Align(s.Center)).Children(func() {
-						studioMark()
+					mui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(230), s.Padding(36), s.Gap(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						mui.Box().Style(s.Background(ColAccentSoft), s.Radius(18), s.Padding(16)).Children(func() {
+							glyph("audio-lines", 36).Style(s.TextColor(ColAccent))
+						})
 						if store.ASRRunning.Get() {
 							mui.Text("正在转写对白…").Style(StyleTitle)
 							mui.Text("可以切换到其他工作区继续编辑。").Style(StyleMuted)
 						} else {
-							mui.Text("转写完成后，在这里逐句试听和修改").Style(StyleTitle)
-							mui.Text("确认后再添加到现有字幕。").Style(StyleMuted)
+							mui.Text("转写结果").Style(StyleTitle, s.FontSize(17))
+							mui.Text("识别出的对白会显示在这里，方便逐句试听和校对。").Style(StyleMuted)
 						}
 					})
 					return
@@ -201,7 +203,7 @@ func asrResultsAndMCPCard(store *app.Store, expanded *mui.Signal[bool]) {
 							mui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 								mui.Textf("#%d", i+1).Style(StyleMono)
 								if store.HasAudio.Get() {
-									mui.Button("试听").Style(StyleFlatBtn).OnClick(func() { store.Listen(seg.StartMS, seg.EndMS) })
+									actionButton("play", "试听").Style(StyleFlatBtn).OnClick(func() { store.Listen(seg.StartMS, seg.EndMS) })
 								}
 								mui.Text(fmt.Sprintf("%s → %s", ass.FormatTimestamp(seg.StartMS), ass.FormatTimestamp(seg.EndMS))).Style(StyleMono)
 								if seg.Speaker != "" {

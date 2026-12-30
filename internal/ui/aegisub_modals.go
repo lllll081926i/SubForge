@@ -19,7 +19,7 @@ func layoutConfigDialog(store *app.Store) {
 
 		DialogHeader("工作区布局", func() {
 			Pill("拖动分隔线调整，双击还原", ColSuccess)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
+			iconButton("x", "关闭").OnClick(func() {
 				_ = store.Layout.Save()
 				store.Layout.ModalOpen.Set(false)
 			})
@@ -100,14 +100,14 @@ func shiftTimesDialog(store *app.Store) {
 
 		DialogHeader("调整字幕时间", func() {
 			Pill("Ctrl+I", ColAccent)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.ShiftModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.ShiftModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 			mui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				mui.Text("偏移量").Style(StyleMuted)
 				mui.TextInput(store.ShiftAmount).Style(StyleMonoInput, s.Width(88))
-				mui.Segmented(store.ShiftUnit, "毫秒", "帧").Label("时间单位")
+				segments(store.ShiftUnit, "毫秒", "帧").Label("时间单位")
 				mui.Box().Style(s.Grow(1))
 				for _, item := range []struct {
 					name     string
@@ -186,7 +186,7 @@ func tppDialog(store *app.Store) {
 
 		DialogHeader("微调时间轴", func() {
 			Pill("对齐画面和对白", ColPurple)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.TPPModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.TPPModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {
@@ -226,7 +226,7 @@ func selectLinesDialog(store *app.Store) {
 
 		DialogHeader("按条件选行", func() {
 			Pill("按内容、时长或语速筛选", ColAccent)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.SelectModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.SelectModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
@@ -283,7 +283,7 @@ func translationAssistantDialog(store *app.Store) {
 
 		DialogHeader("逐行翻译", func() {
 			Pill("保留行首样式", ColSuccess)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.TransModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.TransModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(4), s.Background(ColAccentSoft)).Children(func() {

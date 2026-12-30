@@ -162,7 +162,7 @@ func scenaristConfigCard(store *app.Store) {
 			mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(7), s.Gap(7)).Children(func() {
 				mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 					mui.Text("字幕亮度").Style(StyleMuted)
-					mui.Segmented(store.SubRangeMode, "SDR BT.709", "HDR10", "HLG").
+					segments(store.SubRangeMode, "SDR BT.709", "HDR10", "HLG").
 						Label("字幕动态范围").
 						OnChange(func() {
 							switch store.SubRangeMode.Peek() {

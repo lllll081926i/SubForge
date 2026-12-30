@@ -4,7 +4,6 @@ package ui
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"math"
 	"slices"
 	"sort"
@@ -45,6 +44,7 @@ type findWatchKey struct {
 }
 
 type waveCacheKey struct {
+	dark        bool
 	audio       *media.AudioTrack
 	viewMode    string
 	w, h        int
@@ -93,7 +93,7 @@ func computeWaveViewport(store *app.Store) (int64, int64) {
 // renderWaveBackdropBitmap pre-renders the static spectrogram, waveform bars, and scene keyframes
 // for the active [viewStartMS, viewEndMS] viewport into an offscreen RGBA image so 60/120fps playhead
 // ticks emit only 1 GPU textured quad + overlay lines.
-func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode string, viewStartMS, viewEndMS int64, w, h int) *image.RGBA {
+func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode string, viewStartMS, viewEndMS int64, w, h int, theme *mui.Theme) *image.RGBA {
 	if w < 16 {
 		w = 16
 	}
@@ -101,8 +101,12 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 		h = 16
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	// Fill background matching ColWaveCanvas (#F8FAFC)
-	bg := color.RGBA{0x10, 0x15, 0x1D, 0xFF}
+	bg := theme.Resolve(ColWaveCanvas)
+	wave := theme.Resolve(tone("#138F87", "#5DE0CF"))
+	axis := theme.Resolve(ColBorderStrong)
+	spectrum := theme.Resolve(tone("#5657B6", "#8791FF"))
+	peak := theme.Resolve(tone("#B64A11", "#F9AD38"))
+	keyframe := theme.Resolve(ColWarning)
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i] = bg.R
 		img.Pix[i+1] = bg.G
@@ -161,7 +165,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 		if viewMode == "hybrid" {
 			specTop = int(float64(h) * 0.56)
 			specH = h - specTop
-			fillRectBlend(0, specTop, w, specTop+1, 0x30, 0x3C, 0x4A, 1.0)
+			fillRectBlend(0, specTop, w, specTop+1, axis.R, axis.G, axis.B, 1.0)
 		}
 		for c := 0; c < cols; c++ {
 			srcCol := colStart + c*spanCols/cols
@@ -183,9 +187,9 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 				y1 := specTop + specH - (b * specH / bins)
 				y0 := specTop + specH - ((b + 1) * specH / bins)
 				if mag > 0.6 {
-					fillRectBlend(x0, y0, x1, y1, 0xF5, 0x9E, 0x0B, min(0.75, mag*0.8))
+					fillRectBlend(x0, y0, x1, y1, peak.R, peak.G, peak.B, min(0.75, mag*0.8))
 				} else {
-					fillRectBlend(x0, y0, x1, y1, 0x79, 0x86, 0xFF, min(0.55, mag*0.65))
+					fillRectBlend(x0, y0, x1, y1, spectrum.R, spectrum.G, spectrum.B, min(0.55, mag*0.65))
 				}
 			}
 		}
@@ -197,7 +201,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 			waveH = int(float64(h) * 0.56)
 		}
 		midY := waveH / 2
-		fillRectBlend(0, midY, w, midY+1, 0x30, 0x3C, 0x4A, 1.0)
+		fillRectBlend(0, midY, w, midY+1, axis.R, axis.G, axis.B, 1.0)
 		for x := w / 10; x < w; x += max(1, w/10) {
 			fillRectBlend(x, 0, x+1, h, 0x49, 0x63, 0x76, 0.22)
 		}
@@ -217,7 +221,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 			}
 			x0 := i * w / buckets
 			x1 := max(x0+1, (i+1)*w/buckets-1)
-			fillRectBlend(x0, midY-amp, x1, midY+amp, 0x56, 0xDD, 0xC9, 0.87)
+			fillRectBlend(x0, midY-amp, x1, midY+amp, wave.R, wave.G, wave.B, 0.87)
 		}
 	}
 
@@ -226,7 +230,7 @@ func renderWaveBackdropBitmap(audio *media.AudioTrack, kfs []int64, viewMode str
 			continue
 		}
 		x := int(float64(kf-viewStartMS) / winDur * float64(w))
-		fillRectBlend(x, 0, x+1, h, 0xF5, 0xB7, 0x66, 0.48)
+		fillRectBlend(x, 0, x+1, h, keyframe.R, keyframe.G, keyframe.B, 0.48)
 	}
 	return img
 }
@@ -302,11 +306,11 @@ func videoPreviewCard(store *app.Store) {
 			s.Cursor(s.CursorPointer),
 			s.Overflow(s.Clip),
 		).ContextMenu(func(m *mui.Menu) {
-			m.Item("打开视频…").OnClick(func() { store.BrowseOpenVideo() })
+			m.Item("打开视频…").Icon(menuIcons["file-video"]).OnClick(func() { store.BrowseOpenVideo() })
 			m.Item("视频黑边…").OnClick(func() { store.PadModalOpen.Set(true) })
 			m.Separator()
-			m.Item("切换 HDR → SDR 色调映射预览").OnClick(func() { store.VideoToneMap.Update(func(v bool) bool { return !v }) })
-			m.Item("复位 100% 画面缩放与平移").Shortcut(mui.Cmd, mui.Key0).OnClick(func() { store.ResetVideoView() })
+			m.Item("将 HDR 转为 SDR 预览").OnClick(func() { store.VideoToneMap.Update(func(v bool) bool { return !v }) })
+			m.Item("还原画面").Shortcut(mui.Cmd, mui.Key0).OnClick(func() { store.ResetVideoView() })
 		})
 		var panDragging bool
 		var lastPanX, lastPanY float32
@@ -476,17 +480,17 @@ func videoPreviewCard(store *app.Store) {
 			mui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				mui.Dynamic(func() {
 					if store.IsPlaying.Get() {
-						mui.Button("⏸ 暂停").Tooltip("暂停播放 (Space)").Style(StyleWarnBtn).OnClick(func() { store.TogglePlayback() })
+						actionButton("pause", "暂停").Tooltip("暂停播放 (Space)").Style(StyleWarnBtn).OnClick(func() { store.TogglePlayback() })
 					} else {
-						mui.Button("▶ 播放").Tooltip("播放视频与音频 (Space)").Style(StyleAccentBtn).OnClick(func() { store.TogglePlayback() })
+						actionButton("play", "播放").Tooltip("播放视频与音频 (Space)").Style(StyleAccentBtn).OnClick(func() { store.TogglePlayback() })
 					}
 				})
 				mui.DynamicOn(func() bool { return width.Get().Width >= 408 }, func(show bool) {
 					if !show {
 						return
 					}
-					mui.Button("◀1f").Tooltip("后退 1 帧 (Alt+←)").Style(StyleFlatBtn).OnClick(func() { store.StepVideoFrames(-1) })
-					mui.Button("1f▶").Tooltip("前进 1 帧 (Alt+→)").Style(StyleFlatBtn).OnClick(func() { store.StepVideoFrames(1) })
+					iconButton("step-back", "上一帧").Tooltip("后退一帧  Alt+←").OnClick(func() { store.StepVideoFrames(-1) })
+					iconButton("step-forward", "下一帧").Tooltip("前进一帧  Alt+→").OnClick(func() { store.StepVideoFrames(1) })
 					VSep()
 				})
 				mui.Button("起点").Tooltip("当前帧安全中点设为起点 (Ctrl+[)").Style(StyleGhostBtn).OnClick(func() { store.SnapBoundaryToFrameMid(false, false) })
@@ -496,7 +500,13 @@ func videoPreviewCard(store *app.Store) {
 			mui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 				mui.Text(func() string { return ass.FormatTimestamp(store.CurrentMS.Get()) }).
 					ContentTransition(NumRoll).Style(StyleMono, s.TextColor(ColAccent), s.MarginRight(8))
-				mui.DynamicOn(func() bool { return width.Get().Width >= 522 }, func(show bool) {
+				mui.DynamicOn(func() bool { return width.Get().Width >= 452 }, func(show bool) {
+					if show {
+						toggleIcon("scan", "安全框", store.BDLiveLint)
+						toggleIcon("contrast", "HDR 转 SDR 预览", store.VideoToneMap)
+					}
+				})
+				mui.DynamicOn(func() bool { return width.Get().Width >= 588 }, func(show bool) {
 					if !show {
 						return
 					}
@@ -550,11 +560,11 @@ func audioAndEditorCard(store *app.Store) {
 			}
 			kfs := store.Video.Meta().KeyframesMS
 
-			// Rebuild cached offscreen backdrop bitmap ONLY when audio, mode, viewport, or dimensions change
+			// 主题、音轨、显示模式或视口变化后重建波形缓存。
 			bw, bh := max(16, int(math.Round(float64(r.W)))), max(16, int(math.Round(float64(r.H))))
-			key := waveCacheKey{audio: audio, viewMode: viewMode, w: bw, h: bh, kfCount: len(kfs), viewStartMS: viewStartMS, viewEndMS: viewEndMS}
+			key := waveCacheKey{dark: p.Theme().Dark, audio: audio, viewMode: viewMode, w: bw, h: bh, kfCount: len(kfs), viewStartMS: viewStartMS, viewEndMS: viewEndMS}
 			if cachedWaveBmp == nil || key != cachedWaveKey {
-				img := renderWaveBackdropBitmap(audio, kfs, viewMode, viewStartMS, viewEndMS, bw, bh)
+				img := renderWaveBackdropBitmap(audio, kfs, viewMode, viewStartMS, viewEndMS, bw, bh, p.Theme())
 				if cachedWaveBmp == nil {
 					cachedWaveBmp = mui.NewBitmap(img)
 				} else {
@@ -721,7 +731,7 @@ func audioAndEditorCard(store *app.Store) {
 		})
 
 		HairlineH()
-		mui.Row().Style(
+		editorBar := mui.Row().Style(
 			s.Width(s.Fill),
 			s.Height(38),
 			s.Shrink(0),
@@ -730,9 +740,15 @@ func audioAndEditorCard(store *app.Store) {
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Gap(6),
-		).Children(func() {
+		)
+		barSize := editorBar.Size()
+		editorBar.Children(func() {
 			mui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				mui.Text("当前行").Style(StyleTitle)
+				mui.DynamicOn(func() bool { return barSize.Get().Width >= 635 }, func(show bool) {
+					if show {
+						mui.Text("当前行").Style(StyleTitle, s.NoWrap(true))
+					}
+				})
 				mui.Dynamic(func() {
 					cps := store.ActiveLineCPS.Get()
 					txt := ass.StripTags(store.EditText.Get())
@@ -748,15 +764,16 @@ func audioAndEditorCard(store *app.Store) {
 						col = ColWarning
 					}
 					mui.Box().Style(s.Background(col.Alpha(0.10)), s.Radius(999), s.PaddingX(8), s.PaddingY(2)).Children(func() {
-						mui.Textf("%d字 · %.1fs · %.1f 字/秒", charCnt, durSec, cps).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(col))
+						mui.Textf("%d字 · %.1fs · %.1f 字/秒", charCnt, durSec, cps).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(col), s.NoWrap(true))
 					})
 				})
 			})
 			mui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				mui.Button(`B`).Tooltip("插入粗体标签 {\\b1}").Style(StyleFlatBtn).OnClick(func() { store.InsertEditToken(`{\b1}`) })
-				mui.Button(`I`).Tooltip("插入斜体标签 {\\i1}").Style(StyleFlatBtn).OnClick(func() { store.InsertEditToken(`{\i1}`) })
-				mui.Button(`\N`).Tooltip("插入强制换行 \\N (Shift+Enter)").Style(StyleFlatBtn).OnClick(func() { store.InsertEditToken(`\N`) })
-				mui.PopoverMenuButton("标签", func(m *mui.Menu) {
+				toggleIcon("mic-vocal", "调整音节", store.KaraokeMode)
+				iconButton("bold", "粗体").Tooltip("插入粗体标签 {\\b1}").OnClick(func() { store.InsertEditToken(`{\b1}`) })
+				iconButton("italic", "斜体").Tooltip("插入斜体标签 {\\i1}").OnClick(func() { store.InsertEditToken(`{\i1}`) })
+				iconButton("corner-down-left", "换行").Tooltip("插入强制换行 \\N (Shift+Enter)").OnClick(func() { store.InsertEditToken(`\N`) })
+				menuButton("标签", func(m *mui.Menu) {
 					m.Item("霓虹柔光").OnClick(func() { store.ApplyASSTagPreset("fancy_neon") })
 					m.Item("鎏金标题").OnClick(func() { store.ApplyASSTagPreset("fancy_gold") })
 					m.Item("弹性弹出").OnClick(func() { store.ApplyASSTagPreset("fancy_variety") })
@@ -783,9 +800,9 @@ func audioAndEditorCard(store *app.Store) {
 					m.Item("合并双语字幕…").OnClick(func() { store.BilingualModalOpen.Set(true) })
 					m.Item("用所选字幕预览").OnClick(func() { store.AddSelectedLanguagesToCustomPreviewText() })
 				}).Tooltip("插入特效或整理文字").Style(StyleFlatBtn)
-				mui.Button("注释").Tooltip("切换对白 / 注释行 (Ctrl+/)").Style(StyleFlatBtn).OnClick(func() { store.ToggleCommentSelected() })
-				mui.Button("切分").Tooltip("按播放指针拆分为两行 (Ctrl+B)").Style(StyleFlatBtn).OnClick(func() { store.SplitActiveAtPlayhead() })
-				mui.Button("复制").Tooltip("克隆当前行到下方 (Ctrl+D)").Style(StyleFlatBtn).OnClick(func() { store.DuplicateActiveEvent() })
+				iconButton("message-square", "注释").Tooltip("切换对白 / 注释行 (Ctrl+/)").OnClick(func() { store.ToggleCommentSelected() })
+				iconButton("scissors", "切分").Tooltip("按播放指针拆分为两行 (Ctrl+B)").OnClick(func() { store.SplitActiveAtPlayhead() })
+				iconButton("copy", "复制").Tooltip("克隆当前行到下方 (Ctrl+D)").OnClick(func() { store.DuplicateActiveEvent() })
 				VSep()
 				mui.Button("确认并继续").Tooltip("确认并编辑下一行  Ctrl+Enter").Style(StyleAccentBtn).OnClick(func() { store.CommitAndNextLine() })
 			})
@@ -863,12 +880,11 @@ func audioAndEditorCard(store *app.Store) {
 				s.Grow(1),
 				s.Shrink(1),
 				s.MinHeight(62),
-				s.Background(ColCanvas),
+				s.Background(ColCard),
 				s.BorderWidth(0),
 				s.Radius(0),
 				s.PaddingX(16),
 				s.PaddingY(12),
-				s.Font("monospace"),
 				s.FontSize(15),
 				s.TextColor(ColText),
 			)
@@ -937,15 +953,15 @@ func subtitleGridCard(store *app.Store) {
 
 	mui.Column().Style(StylePane).Children(func() {
 		PaneHeader("字幕列表", func() {
-			mui.Segmented(filterIdx, "全部", "对白", "特效", "待检查").Label("字幕筛选")
+			segments(filterIdx, "全部", "对白", "特效", "待检查").Label("字幕筛选")
 			VSep()
-			mui.Button("+ 新行").Tooltip("在当前行后新建一条字幕 (Ctrl+N)").Style(StyleGhostBtn).OnClick(func() {
+			actionButton("plus", "新行").Tooltip("在当前行后新建一条字幕 (Ctrl+N)").Style(StyleGhostBtn).OnClick(func() {
 				store.InsertNewLineAfterActive()
 			})
-			mui.Button("查找").Tooltip("打开快捷查找栏 (Ctrl+F)").Style(StyleFlatBtn).OnClick(func() {
+			actionButton("search", "查找").Tooltip("打开快捷查找栏 (Ctrl+F)").Style(StyleFlatBtn).OnClick(func() {
 				store.InlineFindOpen.Update(func(v bool) bool { return !v })
 			})
-			mui.Button("替换").Tooltip("查找和替换  Ctrl+H").Style(StyleFlatBtn).OnClick(func() {
+			actionButton("replace", "替换").Tooltip("查找和替换  Ctrl+H").Style(StyleFlatBtn).OnClick(func() {
 				store.FindModalOpen.Set(true)
 			})
 			mui.Button("样式").Tooltip("ASS 样式与颜色管理器").Style(StyleFlatBtn).OnClick(func() {
@@ -957,8 +973,8 @@ func subtitleGridCard(store *app.Store) {
 				store.ScriptModalOpen.Set(true)
 			})
 			VSep()
-			mui.Switch(store.ShowTags, "显示标签").Tooltip("显示字幕中的 ASS 标签")
-			mui.Switch(store.ShowTracks, "多轨").Tooltip("拖动字幕调整时间，拖动两端调整时长")
+			toggleIcon("tags", "显示标签", store.ShowTags)
+			toggleIcon("list-video", "多轨", store.ShowTracks)
 		})
 
 		// Native MyGo inline FindBar (Ctrl+F, Safari/VS Code UX with Enter / Shift+Enter navigation!)
@@ -977,8 +993,7 @@ func subtitleGridCard(store *app.Store) {
 					{ID: "status", Title: "状态", Width: 108, Sortable: true},
 					{ID: "text", Title: "字幕内容", Sortable: true},
 				}
-				// Full MyGo virtualized Table: fixed 34px O(1) virtualization, live column Sort,
-				// DragSelect, drag-to-Reorder, double-click OnActivate, and native right-click ContextMenu!
+				// 字幕列表支持虚拟滚动、列排序和拖动选择。
 				tbl := mui.Table(store.Rows, func(r app.EventRow) uint64 { return r.ID }, cols, func(row app.EventRow, col int) {
 					switch col {
 					case 0:
@@ -1002,11 +1017,11 @@ func subtitleGridCard(store *app.Store) {
 					case 6:
 						if row.IsFoldHeader {
 							fid := row.FoldID
-							lbl := "▼ 折起"
+							lbl, icon := "折起", "chevron-down"
 							if row.FoldCollapsed {
-								lbl = fmt.Sprintf("▶ 展开(%d)", row.FoldCount)
+								lbl, icon = fmt.Sprintf("展开(%d)", row.FoldCount), "chevron-right"
 							}
-							mui.Button(lbl).Style(StyleGhostBtn).OnClick(func() { store.ToggleFold(fid) })
+							actionButton(icon, lbl).Style(StyleFlatBtn).OnClick(func() { store.ToggleFold(fid) })
 						} else if row.HasBDError {
 							Pill(row.StatusTag, ColDanger)
 						} else if row.HasWarning {
@@ -1030,10 +1045,10 @@ func subtitleGridCard(store *app.Store) {
 								return row.RawText
 							}
 							return text
-						}).Style(s.FontSize(13), s.TextColor(textCol))
+						}).Style(s.FontSize(14), s.TextColor(textCol))
 					}
 				}).
-					RowHeight(34).
+					RowHeight(35).
 					SelectMany(store.SelectedSet).
 					DragSelect().
 					Sort(store.TableSort).
@@ -1041,24 +1056,27 @@ func subtitleGridCard(store *app.Store) {
 					OnActivate(func(row app.EventRow) {
 						store.SelectEvent(row.ID)
 						store.TogglePlayback()
-					}).
-					ContextMenu(func(m *mui.Menu) {
-						m.Item("播放或暂停").Shortcut(0, mui.KeySpace).OnClick(func() { store.TogglePlayback() })
-						m.Item("试听本行").Disabled(store.Audio == nil).OnClick(func() { store.AuditionSnippet("line") })
-						m.Item("按指针切分行").Shortcut(mui.Cmd, mui.KeyB).OnClick(func() { store.SplitActiveAtPlayhead() })
-						m.Item("复制当前行").Shortcut(mui.Cmd, mui.KeyD).OnClick(func() { store.DuplicateActiveEvent() })
-						m.Item("合并选中多行").OnClick(func() { store.JoinSelectedLines(false) })
-						m.Separator()
-						m.Item("切换注释 / 对白").Shortcut(mui.Cmd, mui.KeySlash).OnClick(func() { store.ToggleCommentSelected() })
-						m.Item("折叠选中行").OnClick(func() { store.FoldSelectedLines("") })
-						m.Item("批量时间偏移").Shortcut(mui.Cmd, mui.KeyI).OnClick(func() { store.ShiftModalOpen.Set(true) })
-						m.Item("打开翻译助手").OnClick(func() { store.OpenTranslationAssistant() })
-						m.Separator()
-						m.Item("添加柔光").OnClick(func() { store.ApplyNativeFX("glow") })
-						m.Item("删除选中行").Danger().OnClick(func() { store.DeleteSelectedEvents() })
-					}).
-					Style(s.Width(s.Fill), s.Grow(1), s.BorderWidth(0), s.Radius(0))
-				_ = tbl
+					})
+				tbl.ContextMenu(func(m *mui.Menu) {
+					m.Item("播放或暂停").Shortcut(0, mui.KeySpace).OnClick(func() { store.TogglePlayback() })
+					m.Item("试听本行").Icon(menuIcons["play"]).Disabled(store.Audio == nil).OnClick(func() { store.AuditionSnippet("line") })
+					m.Item("按指针切分行").Icon(menuIcons["scissors"]).Shortcut(mui.Cmd, mui.KeyB).OnClick(func() { store.SplitActiveAtPlayhead() })
+					m.Item("复制当前行").Icon(menuIcons["copy"]).Shortcut(mui.Cmd, mui.KeyD).OnClick(func() { store.DuplicateActiveEvent() })
+					m.Item("合并选中多行").OnClick(func() { store.JoinSelectedLines(false) })
+					m.Separator()
+					m.Item("切换注释 / 对白").Shortcut(mui.Cmd, mui.KeySlash).OnClick(func() { store.ToggleCommentSelected() })
+					m.Item("折叠选中行").OnClick(func() { store.FoldSelectedLines("") })
+					m.Item("批量时间偏移").Shortcut(mui.Cmd, mui.KeyI).OnClick(func() { store.ShiftModalOpen.Set(true) })
+					m.Item("打开翻译助手").OnClick(func() { store.OpenTranslationAssistant() })
+					m.Separator()
+					m.Item("添加柔光").OnClick(func() { store.ApplyNativeFX("glow") })
+					m.Item("删除选中行").Icon(menuIcons["trash-2"]).Danger().OnClick(func() { store.DeleteSelectedEvents() })
+				}).
+					Style(s.Width(s.Fill), s.Grow(1), s.BorderWidth(0), s.Radius(0), s.Background(ColCard))
+				tbl.HeaderCell(func(cell mui.Element, _ int) {
+					cell.Style(s.Background(ColCanvas), s.Hover(s.Background(ColHover)))
+				})
+				tbl.Rows.SelectionColor(ColSelection).RowStyle(s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(ColBorder.Alpha(0.52))))
 
 				// Deterministic selection sync: fires on EVERY selection change including 1-row -> 1-row clicks!
 				mui.WatchFunc(func() []uint64 {

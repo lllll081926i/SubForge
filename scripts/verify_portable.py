@@ -20,6 +20,8 @@ folder = Path(tempfile.mkdtemp(dir=cache, prefix="解压 验证-"))
 with zipfile.ZipFile(archive) as bundle:
     if any(name.lower().endswith((".test.exe", "subforge-cli.exe")) for name in bundle.namelist()):
         raise ValueError("压缩包中存在额外程序")
+    if bundle.read("SubForge/licenses/Lucide/LICENSE") != (root / "internal/ui/lucide/LICENSE").read_bytes():
+        raise ValueError("图标许可与源码不一致")
     bundle.extractall(folder)
 app = folder / "SubForge"
 print(app, flush=True)

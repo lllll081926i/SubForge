@@ -18,7 +18,7 @@ func luaAutomationDialog(store *app.Store) {
 			} else {
 				Pill("内置模板", ColAccent)
 			}
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
+			iconButton("x", "关闭").OnClick(func() {
 				store.LuaModalOpen.Set(false)
 			})
 		})
@@ -76,11 +76,7 @@ func luaAutomationDialog(store *app.Store) {
 
 			mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				mui.Text("应用方式").Style(StyleMuted)
-				mui.Select(store.LuaModeParam, []string{
-					"按音节",
-					"逐字",
-					"整行",
-				}).Label("应用方式")
+				cycleButton("模板粒度", []modeOption[string]{{"syl", "whole-word", "按音节"}, {"char", "type", "逐字"}, {"line", "text-align-start", "整行"}}, store.LuaModeParam.Get, store.LuaModeParam.Set, true).Style(StyleGhostBtn, s.Width(96))
 			})
 
 			sliderRow("模糊程度", store.LuaBlurParam, 0, 10, "%.1f")

@@ -423,7 +423,7 @@ func updateClipCorner(r *[4]float64, corner int, x, y float64) {
 func nativeFXInspector(store *app.Store) {
 	mui.Column().Style(StyleInspectorPane).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.PaddingX(14), s.PaddingY(10), s.Background(ColCanvas)).Children(func() {
-			mui.Segmented(store.FXPanelTab, "参数", "动效", "模板", "检查").Label("FX 分组")
+			segments(store.FXPanelTab, "参数", "动效", "模板", "检查").Label("FX 分组")
 		})
 		HairlineH()
 
@@ -470,7 +470,7 @@ func nativeFXInspector(store *app.Store) {
 							mui.Text("动画曲线").Style(StyleSectionLabel)
 							Pill("实时预览", ColAccent)
 						})
-						mui.Segmented(store.MotionCurveIdx, "疾出缓停", "弹性回弹", "缓入缓出", "线性").Label("缓动曲线")
+						segments(store.MotionCurveIdx, "疾出缓停", "弹性回弹", "缓入缓出", "线性").Label("缓动曲线")
 
 						curveBox := mui.Box().Style(
 							s.Width(s.Fill),

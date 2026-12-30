@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -439,10 +440,10 @@ func TestCaptionControls(t *testing.T) {
 			t.Fatal(minimize, toggle, closeCount)
 		}
 		minimize, toggle, closeCount = 0, 0, 0
-		if !tester.DragRegionAt(mui.Point{X: 70, Y: 21}) {
-			t.Fatal("品牌区域无法拖动")
+		if !tester.DragRegionAt(mui.Point{X: 30, Y: 21}) {
+			t.Fatal("图标区域无法拖动")
 		}
-		tester.ClickCount(mui.Point{X: 70, Y: 21}, 2)
+		tester.ClickCount(mui.Point{X: 30, Y: 21}, 2)
 		if tester.TitleBarDoubleClicks() != 1 {
 			t.Fatal("标题栏双击未交给系统处理")
 		}
@@ -474,7 +475,7 @@ func TestUnifiedBar(t *testing.T) {
 			if store.ActiveTab.Peek() != i {
 				t.Fatalf("%g 宽度未切换至%s", w, name)
 			}
-			tools := [][]string{{"视频", "音频", "吸附"}, {"画布 · 位置"}, {"Scenarist"}, {"连接设置"}}
+			tools := [][]string{{"视频", "片源亮度 · SDR", "音频", "音频视图 · 波形与语谱", "吸附"}, {"画布 · 位置"}, {"输出规格 · Scenarist"}, {"连接设置"}}
 			if w >= 1400 {
 				tools[0] = append(tools[0], "放大波形", "缩小波形")
 				tools[1] = []string{"位置", "矩形遮罩", "缩放"}
@@ -506,11 +507,51 @@ func TestUnifiedBar(t *testing.T) {
 	if store.BDLiveLint.Peek() == before {
 		t.Fatal("安全框开关未生效")
 	}
-	click("音频")
-	click("仅语谱")
-	if store.AudioViewMode.Peek() != "spec" {
-		t.Fatal("没有切换语谱")
+	for i, name := range []string{"波形与语谱", "仅波形", "仅语谱"} {
+		click("音频视图 · " + name)
+		if store.AudioViewMode.Peek() != []string{"wave", "spec", "hybrid"}[i] {
+			t.Fatal("音频视图切换失败", name)
+		}
 	}
+	for i, name := range []string{"SDR", "HDR10", "HLG"} {
+		click("片源亮度 · " + name)
+		if store.SourceRangeMode.Peek() != (i+1)%3 {
+			t.Fatal("片源亮度切换失败", name)
+		}
+	}
+	for name, flag := range map[string]*mui.Signal[bool]{
+		"吸附": store.OnnxSnap, "显示标签": store.ShowTags, "多轨": store.ShowTracks,
+		"调整音节": store.KaraokeMode, "安全框": store.BDLiveLint, "HDR 转 SDR 预览": store.VideoToneMap,
+	} {
+		initial := flag.Peek()
+		click(name)
+		if flag.Peek() == initial {
+			t.Fatal("开关未生效", name)
+		}
+		click(name)
+		if flag.Peek() != initial {
+			t.Fatal("开关未恢复", name)
+		}
+	}
+	engines := []string{"内置", "libass"}
+	if store.Renderer != nil && store.Renderer.IsCSRILoaded() {
+		engines = append(engines, "VSFilterMod")
+	}
+	for i, name := range engines {
+		click("渲染方式 · " + name)
+		if store.FilterEngine.Peek() != (i+1)%len(engines) {
+			t.Fatal("渲染方式切换失败", name)
+		}
+	}
+	click("工具")
+	click("运行脚本…")
+	for i, name := range []string{"按音节", "逐字", "整行"} {
+		click("模板粒度 · " + name)
+		if store.LuaModeParam.Peek() != []string{"char", "line", "syl"}[i] {
+			t.Fatal("脚本参数不匹配", name)
+		}
+	}
+	click("取消")
 	click("排版")
 	click("矩形遮罩")
 	if store.TSTool.Peek() != 2 {
@@ -524,19 +565,139 @@ func TestUnifiedBar(t *testing.T) {
 		t.Fatal("窄窗口排版工具未切换")
 	}
 	click("母版")
-	click("Scenarist")
-	click("兼容优先")
-	if store.SUPProfile.Peek() != int(pgs.ProfileScenaristSafe) {
-		t.Fatal("输出规格与菜单不一致")
-	}
-	click("兼容优先")
-	click("Scenarist")
-	if store.SUPProfile.Peek() != int(pgs.ProfileScenaristDirectMux) {
-		t.Fatal("直封规格未恢复")
+	for i, name := range []string{"Scenarist", "兼容优先", "蓝光 SUP", "4K SUP"} {
+		click("输出规格 · " + name)
+		if store.SUPProfile.Peek() != []int{int(pgs.ProfileScenaristSafe), int(pgs.ProfileBluRayStandardSUP), int(pgs.ProfileStreaming4KSUP), int(pgs.ProfileScenaristDirectMux)}[i] {
+			t.Fatal("输出规格切换失败", name)
+		}
 	}
 	click("转写")
 	click("连接设置")
 	if !tester.HasText("启动 MCP") {
 		t.Fatal("转写设置未展开")
 	}
+}
+
+func TestAppearanceAndProjectTitle(t *testing.T) {
+	dir := t.TempDir()
+	store := app.NewStoreWithDataDir(dir)
+	defer store.Close()
+	if store.Layout.Appearance.Peek() != app.Light {
+		t.Fatal("首次启动应为浅色")
+	}
+	name := "星海漫游_S03E04_双语字幕_第二轮校对_对白与注释_最终版.ass"
+	store.ProjectTitle.Set(name)
+	store.UpdateActiveText("这是一条正在校对的字幕。")
+	store.FlushActiveEdit()
+	tester := mui.NewTester(func() { ui.AppView(store) }, 1120, 720)
+	defer tester.Close()
+	settle := func() {
+		tester.Frame()
+		tester.Advance(300 * time.Millisecond)
+		tester.Frame()
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+	}
+	shot := func(file string) {
+		if dest := os.Getenv("SUBFORGE_SHOT_DIR"); dest != "" {
+			if file != "20_appearance.png" && file != "22_dark_video.png" {
+				tester.MoveTo(mui.Point{X: 8, Y: 8})
+			}
+			saveTesterPNG(t, tester, dest, file)
+		}
+	}
+	for _, width := range []float32{1120, 1440, 1920} {
+		tester.Resize(width, 900)
+		settle()
+		title, ok := tester.Find("文件 · " + name)
+		if !ok || title.W < 200 || title.Y+title.H > ui.CaptionHeight || tester.DragRegionAt(title.Center()) || tester.HasExactText("SubForge") {
+			t.Fatalf("字幕名区域有误 %v", title)
+		}
+		visible := ""
+		for _, label := range tester.Texts() {
+			if strings.HasPrefix(label, "• 星海漫游") {
+				visible = label
+			}
+		}
+		if !strings.HasSuffix(visible, "版.ass") || (width == 1920 && visible != "• "+name) || width < 1920 && !strings.Contains(visible, "…") {
+			t.Fatalf("%g 宽度下文件名显示不正确 %q", width, visible)
+		}
+	}
+	tester.Resize(1440, 900)
+	settle()
+	shot("19_light.png")
+	click("文件 · " + name)
+	if !tester.HasText("打开字幕…") {
+		t.Fatal("字幕文件菜单未展开")
+	}
+	shot("27_file_menu.png")
+	tester.Key(0, mui.KeyEscape)
+	settle()
+	id, ms, text := store.SelectedID.Peek(), store.CurrentMS.Peek(), store.EditText.Peek()
+	checkTheme := func(mode app.Appearance, dark bool) {
+		t.Helper()
+		if store.Layout.Appearance.Peek() != mode || app.NewLayoutSignals(store.Layout.ConfigPath).Appearance.Peek() != mode {
+			t.Fatal("外观没有保存")
+		}
+		img := tester.Image()
+		for _, pt := range [][2]int{{4, 4}, {1100, 185}, {1200, 740}} {
+			r, _, _, _ := img.At(pt[0], pt[1]).RGBA()
+			if (r < 0x8000) != dark {
+				t.Fatalf("深色=%t 时 %v 颜色未更新 %v", dark, pt, img.At(pt[0], pt[1]))
+			}
+		}
+		if store.SelectedID.Peek() != id || store.CurrentMS.Peek() != ms || store.EditText.Peek() != text || !store.IsDirty.Peek() {
+			t.Fatal("外观切换改变了编辑状态")
+		}
+	}
+	tester.SetDark(true)
+	settle()
+	checkTheme(app.Light, false)
+	click("外观 · 浅色")
+	checkTheme(app.Dark, true)
+	tester.SetDark(false)
+	settle()
+	checkTheme(app.Dark, true)
+	shot("21_dark.png")
+	reopened := app.NewStoreWithDataDir(dir)
+	if reopened.Layout.Appearance.Peek() != app.Dark {
+		t.Fatal("重新打开后未恢复深色")
+	}
+	reopened.Close()
+	click("视频")
+	shot("22_dark_video.png")
+	tester.Key(0, mui.KeyEscape)
+	settle()
+	click("排版")
+	shot("23_dark_typeset.png")
+	click("母版")
+	shot("24_dark_mastering.png")
+	click("转写")
+	shot("25_dark_asr.png")
+	click("打轴")
+	click("导出")
+	shot("26_dark_export.png")
+	click("关闭")
+	store.ResetLayout()
+	store.ApplyLayoutPreset("classic")
+	settle()
+	checkTheme(app.Dark, true)
+	click("外观 · 深色")
+	checkTheme(app.System, false)
+	tester.SetDark(true)
+	settle()
+	checkTheme(app.System, true)
+	shot("20_appearance.png")
+	tester.SetDark(false)
+	settle()
+	checkTheme(app.System, false)
+	tester.SetDark(true)
+	settle()
+	click("外观 · 跟随系统")
+	checkTheme(app.Light, false)
 }

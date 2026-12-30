@@ -58,7 +58,7 @@ func (s *Store) CheckVideoScriptSync() ass.SyncMismatch {
 	m := s.Video.Meta()
 	mismatch := ass.CheckResolutionAndMatrixSync(s.Doc, m.Width, m.Height, m.ColorMatrix)
 	if mismatch.NeedsSync {
-		s.ResSyncWarning.Set("⚠ " + mismatch.Summary)
+		s.ResSyncWarning.Set(mismatch.Summary)
 	} else {
 		s.ResSyncWarning.Set("")
 	}

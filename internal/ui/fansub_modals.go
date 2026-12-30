@@ -19,12 +19,12 @@ func bilingualMergeDialog(store *app.Store) {
 
 		DialogHeader("合并双语字幕", func() {
 			Pill("按时间对齐两种语言", ColAccent)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.BilingualModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.BilingualModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 			mui.Text("字幕顺序").Style(StyleSectionLabel)
-			mui.Segmented(store.BilingualPreset, "上中下英", "上中下日", "上英下中", "上日下中", "上中下外").Label("双语预设")
+			segments(store.BilingualPreset, "上中下英", "上中下日", "上英下中", "上日下中", "上中下外").Label("双语预设")
 
 			mui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Wrap(true)).Children(func() {
 				mui.Checkbox(store.BilingAutoShift, "自动校准时间差（最多 15 秒）")
@@ -83,7 +83,7 @@ func textPolishDialog(store *app.Store) {
 					Pill(fmt.Sprintf("%d 项建议", n), ColWarning)
 				}
 			})
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.PolishModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.PolishModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(8)).Children(func() {

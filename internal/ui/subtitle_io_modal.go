@@ -28,8 +28,8 @@ func importConvertDialog(store *app.Store) {
 		mui.Watch(store.IOMergeBiling.Get, func(_, _ bool) { store.RefreshConvertPreview() })
 
 		DialogHeader("导入和导出", func() {
-			mui.Segmented(store.IOActiveMode, "单个文件", "批量导出").Label("导入导出模式")
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.IOModalOpen.Set(false) })
+			segments(store.IOActiveMode, "单个文件", "批量导出").Label("导入导出模式")
+			iconButton("x", "关闭").OnClick(func() { store.IOModalOpen.Set(false) })
 		})
 
 		mui.Dynamic(func() {
@@ -83,7 +83,7 @@ func singleImportConvertBody(store *app.Store) {
 	mui.Column().Style(s.Width(s.Fill), s.PaddingX(20), s.PaddingY(14), s.Gap(10)).Children(func() {
 		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			mui.Text("导出当前字幕").Style(StyleSectionLabel)
-			mui.Segmented(store.IOTargetFmt, "ASS", "SRT", "WebVTT", "LRC", "TXT").Label("目标格式")
+			segments(store.IOTargetFmt, "ASS", "SRT", "WebVTT", "LRC", "TXT").Label("目标格式")
 		})
 
 		mui.Dynamic(func() {

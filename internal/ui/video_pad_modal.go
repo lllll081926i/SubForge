@@ -21,7 +21,7 @@ func videoLetterboxDialog(store *app.Store) {
 			mui.Dynamic(func() {
 				Pill(store.VideoPadSummary.Get(), ColAccent)
 			})
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() { store.PadModalOpen.Set(false) })
+			iconButton("x", "关闭").OnClick(func() { store.PadModalOpen.Set(false) })
 		})
 
 		mui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {

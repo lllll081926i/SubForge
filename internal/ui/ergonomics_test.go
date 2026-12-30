@@ -63,14 +63,14 @@ func TestHumanErgonomicsWorkflow(t *testing.T) {
 	}
 	store.Undo()
 
-	// 3. One-click + 新行 (Ctrl+N) inserts right after active row and selects it
+	// 点击「新行」后，在当前行后插入字幕。
 	beforeCount := len(store.Doc.Events)
-	if err := tester.Click("+ 新行"); err != nil {
-		t.Fatalf("click + 新行 failed: %v", err)
+	if err := tester.Click("新行"); err != nil {
+		t.Fatalf("无法点击新行按钮 %v", err)
 	}
 	tester.Frame()
 	if len(store.Doc.Events) != beforeCount+1 {
-		t.Fatalf("expected + 新行 to add 1 event, got %d -> %d", beforeCount, len(store.Doc.Events))
+		t.Fatalf("新增字幕数量异常 %d → %d", beforeCount, len(store.Doc.Events))
 	}
 	store.Undo()
 	if len(store.Doc.Events) != beforeCount {

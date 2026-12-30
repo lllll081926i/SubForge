@@ -141,6 +141,8 @@ def package(dest):
     (dest / "portable.flag").touch()
     for name in ("LICENSE", "README.md", "第三方组件.md"):
         shutil.copy(ROOT / name, dest)
+    with (ROOT / "internal/ui/lucide/LICENSE").open("rb") as src:
+        copy(src, dest / "licenses/Lucide/LICENSE")
     (dest / "scripts").mkdir(exist_ok=True)
     for path in (ROOT / "scripts").glob("*.lua"):
         shutil.copy(path, dest / "scripts")

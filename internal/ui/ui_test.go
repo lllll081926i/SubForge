@@ -27,8 +27,8 @@ func TestAppViewAllWorkspacesAndWorkflows(t *testing.T) {
 	defer tester.Close()
 
 	// 1. Verify Timing Studio renders cleanly
-	if !tester.HasText("SubForge") {
-		t.Fatalf("expected brand header SubForge to render")
+	if tester.HasText("SubForge") || !tester.HasText(store.ProjectTitle.Peek()) {
+		t.Fatal("顶栏应显示字幕名并隐藏应用名称")
 	}
 	if !tester.HasText("字幕列表") {
 		t.Fatalf("expected Timing Studio subtitle grid header")

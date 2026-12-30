@@ -9,24 +9,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type Appearance int
+
+const (
+	Light Appearance = iota
+	Dark
+	System
+)
+
 // LayoutConfig stores all user-adjusted split divider ratios, pane orientations,
 // collapsible states, and density preferences, persisted to disk automatically.
 type LayoutConfig struct {
-	Preset              string  `json:"preset"`
-	TimingTopPct        float32 `json:"timing_top_pct"`
-	TimingLeftPct       float32 `json:"timing_left_pct"`
-	TimingSwapLR        bool    `json:"timing_swap_lr"`
-	TimingSwapTB        bool    `json:"timing_swap_tb"`
-	HideVideo           bool    `json:"hide_video"`
-	HideAudio           bool    `json:"hide_audio"`
-	TypesetRightWidth   float32 `json:"typeset_right_width"`
-	TypesetCodeHeight   float32 `json:"typeset_code_height"`
-	TypesetSwapLR       bool    `json:"typeset_swap_lr"`
-	HideFXPanel         bool    `json:"hide_fx_panel"`
-	MasteringTopPct     float32 `json:"mastering_top_pct"`
-	MasteringRightWidth float32 `json:"mastering_right_width"`
-	ASRLeftWidth        float32 `json:"asr_left_width"`
-	CompactDensity      bool    `json:"compact_density"`
+	Preset              string     `json:"preset"`
+	TimingTopPct        float32    `json:"timing_top_pct"`
+	TimingLeftPct       float32    `json:"timing_left_pct"`
+	TimingSwapLR        bool       `json:"timing_swap_lr"`
+	TimingSwapTB        bool       `json:"timing_swap_tb"`
+	HideVideo           bool       `json:"hide_video"`
+	HideAudio           bool       `json:"hide_audio"`
+	TypesetRightWidth   float32    `json:"typeset_right_width"`
+	TypesetCodeHeight   float32    `json:"typeset_code_height"`
+	TypesetSwapLR       bool       `json:"typeset_swap_lr"`
+	HideFXPanel         bool       `json:"hide_fx_panel"`
+	MasteringTopPct     float32    `json:"mastering_top_pct"`
+	MasteringRightWidth float32    `json:"mastering_right_width"`
+	ASRLeftWidth        float32    `json:"asr_left_width"`
+	Appearance          Appearance `json:"appearance"`
+	CompactDensity      bool       `json:"compact_density"`
 }
 
 func DefaultLayoutConfig() LayoutConfig {
@@ -68,6 +77,7 @@ type LayoutSignals struct {
 	MasteringTopPct     *ui.Signal[float32]
 	MasteringRightWidth *ui.Signal[float32]
 	ASRLeftWidth        *ui.Signal[float32]
+	Appearance          *ui.Signal[Appearance]
 	CompactDensity      *ui.Signal[bool]
 }
 
@@ -90,6 +100,7 @@ func NewLayoutSignals(configPath string) *LayoutSignals {
 		MasteringTopPct:     ui.NewSignal(cfg.MasteringTopPct),
 		MasteringRightWidth: ui.NewSignal(cfg.MasteringRightWidth),
 		ASRLeftWidth:        ui.NewSignal(cfg.ASRLeftWidth),
+		Appearance:          ui.NewSignal(cfg.Appearance),
 		CompactDensity:      ui.NewSignal(cfg.CompactDensity),
 	}
 	_ = ls.Load()
@@ -112,6 +123,7 @@ func (l *LayoutSignals) Snapshot() LayoutConfig {
 		MasteringTopPct:     l.MasteringTopPct.Peek(),
 		MasteringRightWidth: l.MasteringRightWidth.Peek(),
 		ASRLeftWidth:        l.ASRLeftWidth.Peek(),
+		Appearance:          l.Appearance.Peek(),
 		CompactDensity:      l.CompactDensity.Peek(),
 	}
 }
@@ -154,6 +166,9 @@ func (l *LayoutSignals) Apply(cfg LayoutConfig) {
 	l.HideAudio.Set(cfg.HideAudio)
 	l.TypesetSwapLR.Set(cfg.TypesetSwapLR)
 	l.HideFXPanel.Set(cfg.HideFXPanel)
+	if cfg.Appearance >= Light && cfg.Appearance <= System {
+		l.Appearance.Set(cfg.Appearance)
+	}
 	l.CompactDensity.Set(cfg.CompactDensity)
 }
 
@@ -199,7 +214,7 @@ func (s *Store) ApplyLayoutPreset(preset string) {
 	cfg.Preset = preset
 	switch preset {
 	case "classic":
-		cfg = DefaultLayoutConfig()
+		cfg = s.defaultLayout()
 	case "swapped":
 		cfg.TimingSwapLR = true
 		cfg.TimingSwapTB = false
@@ -231,10 +246,27 @@ func (s *Store) ApplyLayoutPreset(preset string) {
 
 // ResetLayout restores the default layout and persists it.
 func (s *Store) ResetLayout() {
-	s.Layout.Apply(DefaultLayoutConfig())
+	s.Layout.Apply(s.defaultLayout())
 	if err := s.Layout.Save(); err != nil {
 		s.Notify("无法保存布局 · " + err.Error())
 		return
 	}
 	s.Notify("已恢复默认布局")
+}
+
+// 布局预设只调整面板，保留用户选择的外观。
+func (s *Store) defaultLayout() LayoutConfig {
+	cfg := DefaultLayoutConfig()
+	cfg.Appearance = s.Layout.Appearance.Peek()
+	return cfg
+}
+
+func (s *Store) SetAppearance(mode Appearance) {
+	if mode < Light || mode > System || s.Layout.Appearance.Peek() == mode {
+		return
+	}
+	s.Layout.Appearance.Set(mode)
+	if err := s.Layout.Save(); err != nil {
+		s.Notify("已切换外观，但没有保存到下次启动")
+	}
 }

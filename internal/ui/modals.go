@@ -19,7 +19,7 @@ func styleManagerDialog(store *app.Store) {
 
 		DialogHeader("管理样式", func() {
 			Pill("Ctrl+Z 撤销", ColAccent)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
+			iconButton("x", "关闭").OnClick(func() {
 				store.StyleModalOpen.Set(false)
 			})
 		})
@@ -209,7 +209,7 @@ func scriptPropertiesDialog(store *app.Store) {
 
 		DialogHeader("脚本属性", func() {
 			Pill("ASS", ColAccent)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
+			iconButton("x", "关闭").OnClick(func() {
 				store.ScriptModalOpen.Set(false)
 			})
 		})
@@ -282,7 +282,7 @@ func findReplaceDialog(store *app.Store) {
 
 		DialogHeader("查找和替换", func() {
 			Pill("Ctrl+H", ColSuccess)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
+			iconButton("x", "关闭").OnClick(func() {
 				store.FindModalOpen.Set(false)
 			})
 		})
@@ -341,7 +341,7 @@ func shortcutsHelpDialog(store *app.Store) {
 
 		DialogHeader("快捷键和手势", func() {
 			Pill("F1", ColAccent)
-			mui.Button("关闭").Style(StyleFlatBtn).OnClick(func() {
+			iconButton("x", "关闭").OnClick(func() {
 				store.HelpModalOpen.Set(false)
 			})
 		})

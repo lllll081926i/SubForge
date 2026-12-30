@@ -46,6 +46,10 @@ func main() {
 		store.Minimize = func() { win.Minimize() }
 		store.ToggleMaximize = func() { win.ToggleMaximize() }
 		store.Quit = func() { win.Close() }
+		background := ui.LightCanvas
+		if mode := store.Layout.Appearance.Peek(); mode == app.Dark || mode == app.System && mygo.Theme.IsDark() {
+			background = ui.DarkCanvas
+		}
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:             "SubForge Studio",
 			TitleBarStyle:     mygo.TitleBarHidden,
@@ -55,7 +59,7 @@ func main() {
 			Height:            900,
 			MinWidth:          1120,
 			MinHeight:         720,
-			BackgroundColor:   "#11151C",
+			BackgroundColor:   background,
 			StateKey:          "subforge-main-studio",
 			Content: mui.View(func() {
 				ui.AppView(store)

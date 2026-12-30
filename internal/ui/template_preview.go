@@ -68,24 +68,9 @@ func templateGalleryPanel(store *app.Store) {
 	})
 	HairlineH()
 
-	// 2. Built-in VSFilterMod Engine Strip
-	mui.Column().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(10), s.Gap(6)).Children(func() {
-		mui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			mui.Text("渲染方式").Style(StyleSectionLabel)
-			mui.Dynamic(func() {
-				eng := store.FilterEngine.Get()
-				if eng == 0 {
-					Pill("内置", ColAccent)
-				} else if eng == 1 {
-					Pill("libass", ColSuccess)
-				} else {
-					Pill("VSFilterMod", ColPurple)
-				}
-			})
-		})
-		mui.Segmented(store.FilterEngine, "内置", "libass", "VSFilterMod").
-			Label("滤镜引擎").
-			OnChange(func() { store.SetFilterEngine(store.FilterEngine.Peek()) })
+	mui.Row().Style(s.Width(s.Fill), s.PaddingX(16), s.PaddingY(8), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		mui.Text("渲染方式").Style(StyleSectionLabel)
+		rendererButton(store, true)
 	})
 	HairlineH()
 
@@ -289,7 +274,7 @@ func customTemplateItemRow(title, desc, badge string, badgeCol s.Color, isPrevie
 			}
 			mui.Button(prevLbl).Style(prevSt).OnClick(onPreview)
 			mui.Button("应用").Style(StyleAccentBtn).OnClick(onApply)
-			mui.Button("×").Tooltip("删除该自定义模板").Style(StyleFlatBtn).OnClick(onDelete)
+			iconButton("trash-2", "删除模板").Tooltip("删除该自定义模板").Style(s.TextColor(ColDanger)).OnClick(onDelete)
 		})
 	})
 }

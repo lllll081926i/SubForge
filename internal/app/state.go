@@ -608,7 +608,7 @@ func NewStoreWithDataDir(dataDir string) *Store {
 
 		LuaSelectedIdx: ui.NewSignal(0),
 		LuaBlurParam:   ui.NewSignal(2.5),
-		LuaModeParam:   ui.NewSignal("音节级 (syl)"),
+		LuaModeParam:   ui.NewSignal("syl"),
 		LuaBDCheck:     ui.NewSignal(true),
 
 		ASRModelID:       ui.NewSignal("qwen3-asr-0.6b-int8"),
@@ -771,7 +771,7 @@ func (s *Store) RefreshDerived() {
 			row.FoldCount = len(fg.EventIDs)
 			row.FoldCollapsed = fg.Collapsed
 			if fg.Collapsed {
-				row.RawText = fmt.Sprintf("▶ [%s · 已折叠 %d 行] %s", fg.Name, len(fg.EventIDs), ev.RawText)
+				row.RawText = fmt.Sprintf("[%s · 已折叠 %d 行] %s", fg.Name, len(fg.EventIDs), ev.RawText)
 			}
 		}
 		rows = append(rows, row)

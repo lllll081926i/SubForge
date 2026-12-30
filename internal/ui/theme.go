@@ -9,27 +9,38 @@ import (
 	mui "github.com/egoist/mygo/ui"
 )
 
+func tone(light, dark string) s.Color {
+	return s.LightDark(s.Hex(light), s.Hex(dark))
+}
+
+// 与窗口首次绘制的底色一致，避免深色启动时短暂闪白。
+const LightCanvas = "#F5F7FA"
+const DarkCanvas = "#151A22"
+
 var (
-	ColCanvas       = s.Hex("#15191F")
-	ColSidebar      = s.Hex("#1B2028")
-	ColCard         = s.Hex("#1B2028")
-	ColElevated     = s.Hex("#252C36")
-	ColHover        = s.Hex("#323D49")
-	ColBorder       = s.Hex("#2A323D")
-	ColBorderStrong = s.Hex("#394651")
-	ColBorderFocus  = s.Hex("#50DBBE")
-	ColMediaWell    = s.Hex("#080B10")
-	ColWaveCanvas   = s.Hex("#10151D")
-	ColText         = s.Hex("#EBF0F6")
-	ColTextMuted    = s.Hex("#A2B0C0")
-	ColAccent       = s.Hex("#59DFC0")
-	ColAccentHover  = s.Hex("#79EED4")
-	ColAccentSoft   = s.Hex("#18393A")
-	ColAccentText   = s.Hex("#09221F")
-	ColSuccess      = s.Hex("#67DAB1")
-	ColWarning      = s.Hex("#F8BE72")
-	ColDanger       = s.Hex("#FF8585")
-	ColPurple       = s.Hex("#B39AFF")
+	ColCanvas       = tone(LightCanvas, DarkCanvas)
+	ColSidebar      = tone("#FFFFFF", "#1C222C")
+	ColCard         = tone("#FFFFFF", "#202834")
+	ColElevated     = tone("#FFFFFF", "#27313E")
+	ColHover        = tone("#E7EDF3", "#303D4E")
+	ColBorder       = tone("#DCE3EB", "#303A47")
+	ColBorderStrong = tone("#BFCBD8", "#455264")
+	ColBorderFocus  = tone("#08786E", "#54DCC3")
+	ColMediaWell    = s.Hex("#0B1017")
+	ColWaveCanvas   = tone("#F0F5F9", "#10161F")
+	ColText         = tone("#182636", "#ECF1F8")
+	ColTextMuted    = tone("#52647A", "#ACBACE")
+	ColAccent       = tone("#007569", "#5AE0C4")
+	ColAccentHover  = tone("#00665E", "#83EBD4")
+	ColAccentSoft   = tone("#D6F4EB", "#163E3D")
+	ColAccentText   = tone("#FFFFFF", "#09231F")
+	ColSuccess      = tone("#08714D", "#6EDDB2")
+	ColWarning      = tone("#965006", "#FFC276")
+	ColDanger       = tone("#B62642", "#FF8A99")
+	ColPurple       = tone("#7041BD", "#BDA5FF")
+	ColToolText     = tone("#34475C", "#C1CDDE")
+	ColTabTrack     = tone("#EDF1F6", "#111720")
+	ColSelection    = tone("#DEF3EF", "#233F42")
 )
 
 // Paint-only GPU micro-transitions with Oklab perceptual color interpolation & native Pose Enter/Exit.
@@ -41,27 +52,32 @@ var (
 )
 
 // 同步原生控件与工作台的颜色。
-func StudioTheme() *mui.Theme {
-	t := mui.DarkTheme()
-	t.Dark = true
-	t.Background = ColCanvas
-	t.Surface = ColElevated
-	t.SurfaceHover = ColHover
-	t.SurfacePressed = ColBorderStrong
-	t.Border = ColBorder
-	t.BorderStrong = ColBorderStrong
-	t.Text = ColText
-	t.TextMuted = ColTextMuted
-	t.Accent = ColAccent
-	t.AccentHover = ColAccentHover
-	t.AccentPressed = s.Hex("#38BCA6")
-	t.AccentText = ColAccentText
-	t.Success = ColSuccess
-	t.Warning = ColWarning
-	t.Danger = ColDanger
-	t.Selection = ColAccent.Alpha(0.22)
-	t.Focus = ColAccent
-	t.Scrollbar = ColBorderStrong
+func StudioTheme(dark bool) *mui.Theme {
+	t := mui.LightTheme()
+	if dark {
+		t = mui.DarkTheme()
+	}
+	t.Background = t.Resolve(ColCanvas)
+	t.Surface = t.Resolve(ColElevated)
+	t.SurfaceHover = t.Resolve(ColHover)
+	t.SurfacePressed = t.Resolve(ColSelection)
+	t.Border = t.Resolve(ColBorder)
+	t.BorderStrong = t.Resolve(ColBorderStrong)
+	t.Text = t.Resolve(ColText)
+	t.TextMuted = t.Resolve(ColTextMuted)
+	t.Accent = t.Resolve(ColAccent)
+	t.AccentHover = t.Resolve(ColAccentHover)
+	t.AccentPressed = t.Resolve(tone("#00564F", "#3AC5AA"))
+	t.AccentText = t.Resolve(ColAccentText)
+	t.InactiveAccent = t.Resolve(tone("#48677B", "#9CB5CA"))
+	t.Success = t.Resolve(ColSuccess)
+	t.Warning = t.Resolve(ColWarning)
+	t.Danger = t.Resolve(ColDanger)
+	t.Selection = t.Accent.Alpha(0.22)
+	t.Focus = t.Resolve(ColBorderFocus)
+	t.Scrollbar = t.TextMuted.Alpha(0.48)
+	t.MenuHighlight = t.Resolve(ColAccentSoft)
+	t.MenuHighlightText = t.Text
 	t.Radius = 6
 	t.Spacing = 4
 	t.TooltipDelay = 300 * time.Millisecond
@@ -104,7 +120,7 @@ var (
 		AnimModal,
 	)
 	StyleInput = s.Of(
-		s.Background(ColCanvas),
+		s.Background(ColElevated),
 		s.BorderColor(ColBorderStrong),
 		s.BorderWidth(1),
 		s.Radius(6),
@@ -113,7 +129,7 @@ var (
 		AnimFast,
 	)
 	StyleMonoInput = s.Of(
-		s.Background(ColCanvas),
+		s.Background(ColElevated),
 		s.BorderColor(ColBorderStrong),
 		s.BorderWidth(1),
 		s.Radius(6),
@@ -128,7 +144,7 @@ var (
 		s.TextColor(ColText),
 	)
 	StyleSectionLabel = s.Of(
-		s.FontSize(11),
+		s.FontSize(12),
 		s.FontWeight(s.Semibold),
 		s.TextColor(ColTextMuted),
 	)
@@ -155,18 +171,18 @@ var (
 		AnimFast,
 	)
 	StyleFlatBtn = s.Of(
-		s.Background(s.Color{}),
+		s.Background(s.Transparent), s.BorderWidth(0),
 		s.Radius(6),
 		s.PaddingX(8),
 		s.PaddingY(4),
 		s.FontSize(12),
 		s.TextColor(ColTextMuted),
 		s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97), s.Y(1)),
-		s.Hover(s.Background(ColElevated), s.TextColor(ColText)),
+		s.Hover(s.Background(ColHover), s.TextColor(ColText)),
 		AnimFast,
 	)
 	StyleAccentBtn = s.Of(
-		s.Background(ColAccent),
+		s.Background(ColAccent), s.BorderWidth(0),
 		s.Radius(6),
 		s.PaddingX(12),
 		s.PaddingY(5),
@@ -317,4 +333,14 @@ func MetricCellWithMeter(label string, value any, accent s.Color, current, hi fl
 			Label(label).
 			Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Background(ColElevated))
 	})
+}
+
+// 分段控件保留原有的焦点移动和单选语义。
+func segments(selected *mui.Signal[int], labels ...string) *mui.ChoiceElement {
+	group := mui.Segmented(selected, labels...)
+	group.Style(s.Background(ColTabTrack), s.BorderWidth(0), s.Padding(3), s.Radius(8))
+	for i := range labels {
+		group.Choice(i).Style(s.TextColor(ColToolText), s.Radius(5), s.Checked(s.Background(ColElevated), s.TextColor(ColAccent), s.FontWeight(s.Semibold)))
+	}
+	return group
 }
